@@ -98,9 +98,9 @@ function gatherDatabase(
           calls.push("remove");
           return json([]);
         }
-        if (path.endsWith("/design_requests")) {
+        if (path === "/rest/v1/design_requests") {
           if (init?.method === "POST") {
-            calls.push("create");
+            calls.push("insert design_requests");
             if (options.insertError)
               return json({ message: "Insert failed" }, 500);
             record = {
@@ -117,12 +117,14 @@ function gatherDatabase(
             return json([]);
           return json([record]);
         }
-        if (path.endsWith("/design_analyses"))
+        if (path === "/rest/v1/design_analyses")
           return json(draft ? [draft] : []);
-        const name = path.split("/").at(-1)!;
+        const name = path.startsWith("/rest/v1/rpc/")
+          ? path.slice("/rest/v1/rpc/".length)
+          : undefined;
         const body = JSON.parse(String(init?.body));
         if (name === "reserve_design_analysis") {
-          calls.push("reserve");
+          calls.push("rpc reserve_design_analysis");
           if (options.reservationState)
             return json({ state: options.reservationState });
           if (draft) return json({ state: "completed", version: 1 });
@@ -130,7 +132,7 @@ function gatherDatabase(
           return json({ state: "reserved" });
         }
         if (name === "finish_design_analysis") {
-          calls.push("complete");
+          calls.push("rpc finish_design_analysis");
           if (options.finishError) return json({ message: "Save failed" }, 500);
           draft = {
             ...body.p_analysis,
@@ -145,7 +147,7 @@ function gatherDatabase(
           return json(1);
         }
         if (name === "fail_design_analysis") {
-          calls.push("fail");
+          calls.push("rpc fail_design_analysis");
           record!.analysis_status = "failed";
           return json(null);
         }
@@ -189,10 +191,10 @@ test("gathering uploads and reserves before analysis, saves a draft, and replays
   const saved = await gatherRequirements(client, "owner", handoff, options);
   assert.deepEqual(calls, [
     "upload",
-    "create",
-    "reserve",
+    "insert design_requests",
+    "rpc reserve_design_analysis",
     "generate",
-    "complete",
+    "rpc finish_design_analysis",
   ]);
   assert.equal(saved.id, handoff.submissionId);
   assert.equal(saved.draft_version, 1);
@@ -228,7 +230,7 @@ test("a failed initial insert prevents analysis and removes the unreferenced ima
     }),
     status(500),
   );
-  assert.deepEqual(calls, ["upload", "create", "remove"]);
+  assert.deepEqual(calls, ["upload", "insert design_requests", "remove"]);
 });
 
 test("model failures and malformed output retain the request and image and mark the attempt failed", async () => {
@@ -244,7 +246,11 @@ test("model failures and malformed output retain the request and image and mark 
         limit: 4,
         model: {
           generate: async () => {
-            assert.deepEqual(calls, ["upload", "create", "reserve"]);
+            assert.deepEqual(calls, [
+              "upload",
+              "insert design_requests",
+              "rpc reserve_design_analysis",
+            ]);
             if (text === undefined) throw new Error("provider secret");
             return { text };
           },
@@ -256,7 +262,12 @@ test("model failures and malformed output retain the request and image and mark 
         error.code === "ANALYSIS_FAILED" &&
         !error.message.includes("secret"),
     );
-    assert.deepEqual(calls, ["upload", "create", "reserve", "fail"]);
+    assert.deepEqual(calls, [
+      "upload",
+      "insert design_requests",
+      "rpc reserve_design_analysis",
+      "rpc fail_design_analysis",
+    ]);
   }
 });
 
@@ -269,7 +280,13 @@ test("a failed draft save retains the request and image and records analysis fai
     }),
     status(500),
   );
-  assert.deepEqual(calls, ["upload", "create", "reserve", "complete", "fail"]);
+  assert.deepEqual(calls, [
+    "upload",
+    "insert design_requests",
+    "rpc reserve_design_analysis",
+    "rpc finish_design_analysis",
+    "rpc fail_design_analysis",
+  ]);
 });
 
 test("upload failures prevent inserting a design request", async () => {
@@ -298,7 +315,12 @@ test("the test model runs through gathering and saves its clarification question
     }),
     limit: 4,
   });
-  assert.deepEqual(calls, ["upload", "create", "reserve", "complete"]);
+  assert.deepEqual(calls, [
+    "upload",
+    "insert design_requests",
+    "rpc reserve_design_analysis",
+    "rpc finish_design_analysis",
+  ]);
   assert.equal(result.clarifying_questions.length, 3);
   assert.equal(result.draft_version, 1);
 });
