@@ -21,7 +21,7 @@
     "test:planning": "vitest run tests/unit/design/implementation- tests/unit/design/github-worker-identity.test.ts tests/integration/design/technical-design-job-worker.test.mjs tests/integration/design/design-execution.test.mjs tests/integration/design/design-patch.test.mjs",
     "test:planning:integration": "npm run test:integration -- tests/integration/database/implementation-jobs.test.ts",
     "test:integration": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run --config vitest.integration.config.ts",
-    "test:verification": "vitest run tests/unit/design-verification.test.mjs tests/unit/design-ready-email.test.mjs",
+    "test:verification": "vitest run tests/unit/design/workflow-policy.test.mjs tests/unit/design/review-outcome.test.mjs tests/unit/design/approved-context.test.mjs tests/unit/design/visual-capture.test.mjs tests/integration/design/review-preparation.test.mjs tests/integration/design/inspection-report.test.mjs tests/integration/design/publication-verification.test.ts tests/integration/design/verification-checks.test.mjs tests/integration/design/design-ready-email.test.mjs",
     "test:requirements:e2e": "node --env-file-if-exists=.env node_modules/@playwright/test/cli.js test --config playwright.requirements.config.ts"
   },
   "dependencies": {
