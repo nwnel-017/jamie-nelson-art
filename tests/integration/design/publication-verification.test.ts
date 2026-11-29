@@ -167,11 +167,15 @@ describe("design publication and verification handoff", () => {
     const validation = verification.jobs.checks.steps.find(
       (step: { id: string }) => step.id === "pr",
     );
-    assert.equal(validation.env.EXPECTED_SHA, "${{ inputs.expected_head_sha }}");
+    assert.equal(
+      validation.env.EXPECTED_SHA,
+      "${{ inputs.expected_head_sha }}",
+    );
   });
 
   test("publishes the implementation, records failed verification, and dispatches repair verification for the new commit", (t) => {
     const { remote, source, output, run, patch, calls, publish } = fixture(t);
+    const originalMaster = git(remote, "rev-parse", "refs/heads/master");
     const initial = publish();
     assertDispatch(dispatches(calls())[0]!, initial, "0");
     assert.ok(
@@ -241,6 +245,15 @@ describe("design publication and verification handoff", () => {
           args.includes("state=success"),
       ),
     );
+    assert.equal(
+      git(remote, "rev-parse", "refs/heads/master"),
+      originalMaster,
+      "Implementation and repair must leave master untouched",
+    );
+    assert.equal(
+      calls().some((args) => args[0] === "pr" && args[1] === "merge"),
+      false,
+    );
     assert.equal(git(source, "status", "--porcelain"), "");
   });
 
@@ -262,7 +275,8 @@ describe("design publication and verification handoff", () => {
   test.skipIf(oldBash)(
     "rejects a stale repair without publishing or dispatching another verification",
     (t) => {
-      const { directory, remote, source, run, patch, calls, publish } = fixture(t);
+      const { directory, remote, source, run, patch, calls, publish } =
+        fixture(t);
       const initial = publish();
       patch("design-repair", "Repaired");
       const human = join(directory, "human");
