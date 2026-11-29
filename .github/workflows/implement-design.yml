@@ -85,6 +85,7 @@ jobs:
       base_sha: ${{ steps.base.outputs.sha }}
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Check out trusted execution prompt
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -126,28 +127,34 @@ jobs:
           TECHNICAL_EXECUTION_PROMPT_FILE: ${{ github.workspace }}/control/server/utils/agent/prompts/execute-technical-instructions.ts
         run: |
           node control/scripts/prepare-design-execution.mjs
+      - name: Authorize scoped implementation spending
+        id: budget
+        run: node control/scripts/technical-design-job-worker.mjs authorize
       - name: Implement approved design
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
         with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          openai-api-key: ${{ steps.budget.outputs.token }}
+          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/responses
+          codex-version: "0.169.0"
           working-directory: ${{ github.workspace }}/source
           codex-home: ${{ runner.temp }}/technical-design-job/executor-home
           sandbox: workspace-write
           safety-strategy: drop-sudo
           model: ${{ needs.claim.outputs.model }}
           prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
-          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+          codex-args: '["--ephemeral", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
       - name: Export generated patch
+        if: always()
         working-directory: source
         run: |
-          git add --intent-to-add --all
-          git diff --binary --no-ext-diff > "$RUNNER_TEMP/technical-design-job/changes.patch"
+          node ../control/scripts/export-design-patch.mjs "${{ steps.base.outputs.sha }}" "$RUNNER_TEMP/technical-design-job/changes.patch"
       - name: Transfer patch to isolated publisher
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: technical-design-patch-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job/changes.patch
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
 
   # Validate the patch, push the design branch, and open or update its PR.
@@ -160,6 +167,7 @@ jobs:
       pull-requests: write
       actions: write
       statuses: write
+      id-token: write
     defaults:
       run:
         working-directory: source
@@ -182,6 +190,9 @@ jobs:
         with:
           name: technical-design-patch-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job
+      - name: Check persisted implementation budget before publication
+        working-directory: control
+        run: node scripts/technical-design-job-worker.mjs complete
       - name: Create feature branch and commit changes
         env:
           JOB_ID: ${{ inputs.job_id }}
@@ -220,7 +231,7 @@ jobs:
 
   # Record the implementation handoff outcome; verified status is a separate follow-up.
   report:
-    needs: [claim, implement]
+    needs: [claim, implement, publish]
     if: always() && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
     runs-on: ubuntu-latest
     permissions:
@@ -235,5 +246,5 @@ jobs:
       - name: Save the implementation outcome through the backend
         if: always()
         env:
-          TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.implement.result }}
+          TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.publish.result }}
         run: node scripts/technical-design-job-worker.mjs result

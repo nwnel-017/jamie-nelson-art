@@ -161,6 +161,18 @@ export async function prepareContext(env = process.env) {
   await prepareImage(context.directory, input);
 }
 
+export async function authorizeBudget(env = process.env, request = fetch) {
+  const context = workerContext(env);
+  const { token } = await backendPost(context, "budget", { action: "authorize" }, env, request);
+  if (typeof token !== "string" || !/^[A-Za-z0-9_.-]+$/.test(token)) throw new Error("Invalid spending authorization.");
+  console.log(`::add-mask::${token}`);
+  await appendFile(required(env, "GITHUB_OUTPUT"), `token=${token}\n`);
+}
+
+export async function completeBudget(env = process.env, request = fetch) {
+  await backendPost(workerContext(env), "budget", { action: "complete" }, env, request);
+}
+
 // Completion remains a workflow handoff outcome, not verified PR progress.
 export async function reportResult(env = process.env, request = fetch) {
   const context = workerContext(env);
@@ -177,6 +189,8 @@ if (
     claim: claimJob,
     prepare: prepareContext,
     result: reportResult,
+    authorize: authorizeBudget,
+    complete: completeBudget,
   };
   const command = commands[process.argv[2]];
   if (!command) throw new Error("Expected claim, prepare, or result.");

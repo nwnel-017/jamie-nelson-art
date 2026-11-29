@@ -40,20 +40,38 @@ import {
   getTechnicalDesignJobForDraft,
 } from "../../server/services/technical-design-jobs.service";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+// Successful handoff fixtures must include authoritative implementation usage.
+async function settleImplementation(client: ReturnType<typeof localClient>, id: string, owner: string) {
+  const { budgetResponse } = await import("../../server/services/design-budget.service");
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "6");
+  await budgetResponse({ aiProvider: "responses", aiModel: "gpt-5.4", aiBaseUrl: "https://api.openai.com/v1", aiApiKey: "fake" }, client, id, owner, "implementation", { model: "gpt-5.4", input: [] }, async () => new Response(JSON.stringify({
+    id: "resp_fixture", model: "gpt-5.4", service_tier: "default", status: "completed",
+    usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } },
+  })));
+}
 
 function localClient() {
+  const url = process.env.BUDGET_POSTGREST_URL ?? process.env.SUPABASE_URL!;
+  const transport = fetch;
   assert.ok(
     ["127.0.0.1", "localhost"].includes(
-      new URL(process.env.SUPABASE_URL!).hostname,
+      new URL(url).hostname,
     ),
     "Only local Supabase may be used",
   );
   return createClient<Database>(
-    process.env.SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    url,
+    process.env.SUPABASE_SERVICE_ROLE_KEY ?? "fake",
     {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: (input, init) => {
+        if (!process.env.BUDGET_POSTGREST_URL) return transport(input, init);
+        const headers = new Headers(init?.headers);
+        headers.delete("authorization");
+        return transport(String(input).replace("/rest/v1/", "/"), { ...init, headers });
+      } },
     },
   );
 }
@@ -215,6 +233,7 @@ test("technical job claim is bound to one run and completion is validated and id
       p_run_attempt: 1,
     });
     assert.equal(wrongRun.data, false);
+    await settleImplementation(client, request.id, userId);
     assert.deepEqual(
       await finishTechnicalDesignJob(client, job.id, run),
       { success: true },
@@ -776,6 +795,7 @@ for (const outcome of ["ready", "failure"] as const) {
       const claimed = await claimTechnicalDesignJob(client, jobId, worker);
       assert.equal(claimed.claimed, true);
       if (outcome === "ready") {
+        await settleImplementation(client, design.id, userId);
         await finishTechnicalDesignJob(
           client,
           jobId,

@@ -1,3 +1,5 @@
+import { workerBudget } from "./design-worker-budget.service";
+import { budgetStopMessage } from "./design-budget.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
 import { HandoffError } from "@server/utils/agent/errors";
@@ -120,6 +122,7 @@ export async function finishTechnicalDesignJob(
   jobId: string,
   run: PlanningRun,
 ) {
+  await workerBudget(supabase, jobId, run, true);
   const { data, error } = await supabase.rpc("finish_technical_design_job", {
     p_job_id: jobId,
     p_run_id: run.runId,
@@ -141,12 +144,13 @@ export async function failTechnicalDesignJob(
   jobId: string,
   run: PlanningRun,
 ) {
+  let message = "Design implementation failed. No automatic retry will run.";
+  try { await workerBudget(supabase, jobId, run, true); } catch { message = budgetStopMessage; }
   const { data, error } = await supabase.rpc("fail_technical_design_job", {
     p_job_id: jobId,
     p_run_id: run.runId,
     p_run_attempt: run.runAttempt,
-    p_error:
-      "Design implementation failed. No automatic retry will run.",
+    p_error: message,
   });
   if (error)
     throw new HandoffError(

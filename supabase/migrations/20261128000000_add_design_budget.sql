@@ -23,10 +23,19 @@ declare
   charge bigint;
   stage text;
   totals jsonb;
+  model text;
+  input_bound bigint;
+  input_rate bigint;
+  cached_rate bigint;
+  output_rate bigint;
 begin
   -- The backend supplies the authenticated owner, never a caller-provided identity.
   perform 1 from public.design_requests where id = p_id and canva_user_id = p_owner;
   if not found then return jsonb_build_object('state', 'not_found'); end if;
+  if p_action = 'reserve' and p_payload->>'stage' = 'implementation' then
+    perform 1 from public.technical_design_jobs where design_request_id = p_id and status = 'running' for update;
+    if not found then return jsonb_build_object('state', 'inactive_job'); end if;
+  end if;
   insert into public.design_budgets(design_request_id) values (p_id) on conflict do nothing;
   select * into b from public.design_budgets where design_request_id = p_id for update;
   if p_action = 'inspect' then return to_jsonb(b); end if;
@@ -42,18 +51,24 @@ begin
     if allowance is null or allowance <= 0 or allowance > 9007199254740991 or stage is null or stage not in ('analysis', 'clarification', 'implementation', 'verification', 'repair') or coalesce(p_payload->>'request_id', '') = '' then
       raise exception 'Invalid budget admission';
     end if;
-    -- GPT-4.1 standard: full 1,047,576-token input at $2/M; output at $8/M.
-    cap := least(8192, floor((allowance - b.spent_nano - 2095152000)::numeric / 8000)::bigint);
+    model := coalesce(p_payload->>'model', 'gpt-4.1-2025-04-14');
+    if model = 'gpt-4.1-2025-04-14' then
+      input_bound := 1047576; input_rate := 2000; cached_rate := 500; output_rate := 8000;
+    elsif model in ('gpt-5.4', 'gpt-5.4-2026-03-05') then
+      -- Reserve long-context pricing even when the current input is short.
+      input_bound := 1050000; input_rate := 5000; cached_rate := 500; output_rate := 22500;
+    else raise exception 'Unsupported budget model'; end if;
+    cap := least(8192, coalesce((p_payload->>'max_output_tokens')::bigint, 8192), floor((allowance - b.spent_nano - input_bound * input_rate)::numeric / output_rate)::bigint);
     if cap < 16 then
       update public.design_budgets set status = 'stopped', stop_reason = 'insufficient_funds' where design_request_id = p_id;
       return jsonb_build_object('state', 'stopped');
     end if;
     update public.design_budgets set reservation = jsonb_build_object(
       'request_id', p_payload->>'request_id', 'stage', stage,
-      'amount_nano', 2095152000 + cap * 8000,
-      'model', 'gpt-4.1-2025-04-14', 'tier', 'default',
-      'input_bound', 1047576, 'max_output_tokens', cap,
-      'input_rate_nano', 2000, 'cached_rate_nano', 500, 'output_rate_nano', 8000
+      'amount_nano', input_bound * input_rate + cap * output_rate,
+      'model', model, 'tier', 'default',
+      'input_bound', input_bound, 'max_output_tokens', cap,
+      'input_rate_nano', input_rate, 'cached_rate_nano', cached_rate, 'output_rate_nano', output_rate
     ) where design_request_id = p_id;
     return jsonb_build_object('state', 'reserved', 'max_output_tokens', cap);
   end if;
@@ -72,6 +87,9 @@ begin
   if used_input is null or cached is null or used_output is null or used_input < 0 or cached < 0 or cached > used_input or used_input > (b.reservation->>'input_bound')::bigint or used_output < 0 or used_output > (b.reservation->>'max_output_tokens')::bigint then
     update public.design_budgets set status = 'stopped', stop_reason = 'invalid_usage' where design_request_id = p_id;
     return jsonb_build_object('state', 'stopped');
+  end if;
+  if b.reservation->>'model' in ('gpt-5.4', 'gpt-5.4-2026-03-05') and used_input <= 272000 then
+    b.reservation := b.reservation || jsonb_build_object('input_rate_nano', 2500, 'cached_rate_nano', 250, 'output_rate_nano', 15000);
   end if;
   charge := (used_input - cached) * (b.reservation->>'input_rate_nano')::bigint + cached * (b.reservation->>'cached_rate_nano')::bigint + used_output * (b.reservation->>'output_rate_nano')::bigint;
   if charge > (b.reservation->>'amount_nano')::bigint then
@@ -92,3 +110,18 @@ end;
 $$;
 revoke all on function public.design_budget_action(uuid, text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.design_budget_action(uuid, text, text, jsonb) to service_role;
+
+-- A workflow exit code cannot complete a stopped or unsettled update.
+create or replace function public.finish_technical_design_job(p_job_id uuid, p_run_id text, p_run_attempt integer)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare job public.technical_design_jobs; budget public.design_budgets;
+begin
+  select * into job from public.technical_design_jobs where id = p_job_id for update;
+  if not found or job.github_run_id is distinct from p_run_id or job.github_run_attempt is distinct from p_run_attempt then return false; end if;
+  select * into budget from public.design_budgets where design_request_id = job.design_request_id for update;
+  if not found or budget.status <> 'running' or budget.reservation is not null or not (budget.stages ? 'implementation') then return false; end if;
+  if job.status = 'completed' then return true; end if;
+  if job.status <> 'running' then return false; end if;
+  update public.technical_design_jobs set status = 'completed', finished_at = now() where id = job.id;
+  return true;
+end; $$;
