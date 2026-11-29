@@ -192,7 +192,7 @@ jobs:
           path: ${{ runner.temp }}/technical-design-job
       - name: Check persisted implementation budget before publication
         working-directory: control
-        run: node scripts/technical-design-job-worker.mjs complete
+        run: node scripts/technical-design-job-worker.mjs review-dispatch
       - name: Create feature branch and commit changes
         env:
           JOB_ID: ${{ inputs.job_id }}

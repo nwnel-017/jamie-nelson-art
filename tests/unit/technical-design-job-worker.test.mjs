@@ -123,5 +123,5 @@ test("Implementation routes pinned Codex through scoped budget authorization and
   assert.match(agent.with["responses-api-endpoint"], /technical-jobs.*responses/);
   assert.equal(jobs.implement.steps.find(s => s.name === "Export generated patch").if, "always()");
   assert.equal(jobs.implement.steps.find(s => s.name === "Transfer patch to isolated publisher").if, "always()");
-  assert.ok(jobs.publish.steps.find(s => s.run?.includes("technical-design-job-worker.mjs complete")));
+  assert.ok(jobs.publish.steps.find(s => s.run?.includes("technical-design-job-worker.mjs review-dispatch")));
 });

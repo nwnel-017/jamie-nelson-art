@@ -22,8 +22,8 @@ test('verification checks are mandatory and model execution is isolated from pub
   assert.match(ci, /npm --prefix canva-app run build/);
   assert.equal(ci.includes('--if-present'), false);
   assert.equal(ci.includes('if [['), false);
-  assert.deepEqual(jobs.review.permissions, { contents: 'read', actions: 'read' });
-  assert.deepEqual(jobs.repair.permissions, { contents: 'read', actions: 'read' });
+  assert.deepEqual(jobs.review.permissions, { contents: 'read', actions: 'read', 'id-token': 'write' });
+  assert.deepEqual(jobs.repair.permissions, { contents: 'read', actions: 'read', 'id-token': 'write' });
   const notification = parse(readFileSync(new URL('../../.github/workflows/notify-design-result.yml', import.meta.url), 'utf8'));
   assert.deepEqual(notification.on.workflow_run.types, ['completed']);
   const implementation = parse(readFileSync(new URL('../../.github/workflows/implement-design.yml', import.meta.url), 'utf8'));
@@ -72,8 +72,8 @@ test('verification publishes pass/fail status on the exact reviewed SHA', t => {
   const output = join(dir, 'args');
   writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n');
   chmodSync(join(dir, 'gh'), 0o755);
-  for (const [passed, findings, expected] of [['true', '0', 'success'], ['false', '0', 'failure'], ['true', '1', 'failure']]) {
-    const result = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TEST_ARGS: output, HEAD_SHA: 'a'.repeat(40), CHECKS_RESULT: 'success', CHECKS_PASSED: passed, REVIEW_RESULT: 'success', FINDINGS: findings, GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '123' } });
+  for (const [passed, findings, ready, expected] of [['true', '0', 'success', 'success'], ['false', '0', 'success', 'failure'], ['true', '1', 'success', 'failure'], ['true', '0', 'failure', 'failure']]) {
+    const result = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TEST_ARGS: output, HEAD_SHA: 'a'.repeat(40), CHECKS_RESULT: 'success', CHECKS_PASSED: passed, REVIEW_RESULT: 'success', FINDINGS: findings, READY_RESULT: ready, GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '123' } });
     assert.equal(result.status, 0, result.stderr);
     const args = readFileSync(output, 'utf8');
     assert.match(args, new RegExp(`statuses/${'a'.repeat(40)}`));
@@ -240,4 +240,17 @@ test('visual capture binds the image to the actual page and rejects navigation d
   assert.equal((await capturePage(page)).page, page.url());
   page.screenshot = async () => { page.emit('framenavigated', frame); return Buffer.from('pixels'); };
   await assert.rejects(capturePage(page), /Page changed during/);
+});
+
+test('review and repair use scoped budget transport and retain stopped repair work', () => {
+  for (const stage of ['review', 'repair']) {
+    const action = jobs[stage].steps.find(step => step.uses?.startsWith('openai/'));
+    assert.equal(action.with['codex-version'], '0.169.0');
+    assert.equal(action.with['openai-api-key'], '${{ steps.budget.outputs.token }}');
+    assert.match(action.with['responses-api-endpoint'], /verification-responses$/);
+    assert.match(action.with['codex-args'], /features.multi_agent=false/);
+    assert.ok(jobs[stage].steps.some(step => step.run?.includes('verification-complete')));
+  }
+  assert.equal(jobs.repair.steps.find(step => step.id === 'patch').if, 'always()');
+  assert.equal(jobs.repair.steps.find(step => step.name === 'Upload repair patch').if, 'always()');
 });

@@ -32,6 +32,13 @@ on:
 
 permissions: {}
 
+env:
+  TECHNICAL_JOBS_BACKEND_URL: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}
+  TECHNICAL_JOB_ID: ${{ inputs.job_id }}
+  EXPECTED_SHA: ${{ inputs.expected_head_sha }}
+  CONTEXT_RUN_ID: ${{ inputs.context_run_id }}
+  PR_NUMBER: ${{ inputs.pr_number }}
+
 concurrency:
   group: design-verification-${{ inputs.design_id }}
   cancel-in-progress: false
@@ -117,6 +124,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write
     outputs:
       findings: ${{ steps.review_result.outputs.findings }}
       report_uploaded: ${{ steps.inspection_artifact.outputs.artifact-id }}
@@ -187,21 +195,33 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
         run: |
           node scripts/prepare-design-review.mjs review
+      - name: Authorize review spending
+        id: budget
+        env:
+          BUDGET_STAGE: verification
+        run: node control/scripts/technical-design-job-worker.mjs verification-authorize
       - name: Run read-only implementation review
         id: codex
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
         with:
           allow-bot-users: github-actions[bot]
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          openai-api-key: ${{ steps.budget.outputs.token }}
+          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/verification-responses
+          codex-version: "0.169.0"
           working-directory: ${{ github.workspace }}/source
           codex-home: ${{ runner.temp }}/review-codex-home
           sandbox: read-only
           safety-strategy: drop-sudo
-          model: ${{ vars.CODEX_MODEL || 'gpt-5.4' }}
+          model: ${{ steps.budget.outputs.model }}
           prompt-file: ${{ runner.temp }}/implementation-review-prompt.txt
           output-schema-file: ${{ github.workspace }}/control/.github/codex/implementation-review.schema.json
           output-file: ${{ runner.temp }}/implementation-review.json
-          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+          codex-args: '["--ephemeral", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+      - name: Check authoritative review usage
+        if: always() && steps.budget.outcome == 'success'
+        env:
+          BUDGET_STAGE: verification
+        run: node control/scripts/technical-design-job-worker.mjs verification-complete
       - name: Decide review outcome
         id: review_result
         working-directory: control
@@ -246,6 +266,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write
     outputs:
       patch: ${{ steps.patch.outputs.created }}
     steps:
@@ -284,6 +305,9 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
           WORKFLOW_REF: ${{ github.ref_name }}
         run: node scripts/fetch-design-context.mjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
       - name: Prepare isolated repair request
         working-directory: control
         env:
@@ -291,32 +315,45 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
         run: |
           node scripts/prepare-design-review.mjs repair
+      - name: Authorize repair spending
+        id: budget
+        env:
+          BUDGET_STAGE: repair
+        run: node control/scripts/technical-design-job-worker.mjs verification-authorize
       - name: Ask Codex to repair
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
         with:
           allow-bot-users: github-actions[bot]
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          openai-api-key: ${{ steps.budget.outputs.token }}
+          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/verification-responses
+          codex-version: "0.169.0"
           working-directory: ${{ github.workspace }}/source
           codex-home: ${{ runner.temp }}/repair-codex-home
           sandbox: workspace-write
           safety-strategy: drop-sudo
-          model: ${{ vars.CODEX_MODEL || 'gpt-5.4' }}
+          model: ${{ steps.budget.outputs.model }}
           prompt-file: ${{ runner.temp }}/design-repair/prompt.txt
-          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+          codex-args: '["--ephemeral", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+      - name: Check authoritative repair usage
+        if: always() && steps.budget.outcome == 'success'
+        env:
+          BUDGET_STAGE: repair
+        run: node control/scripts/technical-design-job-worker.mjs verification-complete
       - name: Export repair patch
+        if: always()
         id: patch
         working-directory: source
         run: |
-          git add --intent-to-add --all
-          git diff --binary --no-ext-diff > "$RUNNER_TEMP/design-repair/changes.patch"
-          test -s "$RUNNER_TEMP/design-repair/changes.patch"
+          mkdir -p "$RUNNER_TEMP/design-repair"
+          node ../control/scripts/export-design-patch.mjs "$EXPECTED_SHA" "$RUNNER_TEMP/design-repair/changes.patch"
           echo "created=true" >> "$GITHUB_OUTPUT"
       - name: Upload repair patch
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: design-repair-${{ github.run_id }}
           path: ${{ runner.temp }}/design-repair/changes.patch
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
 
   publish-repair:
@@ -326,6 +363,7 @@ jobs:
     permissions:
       contents: write
       actions: write
+      id-token: write
     defaults:
       run:
         working-directory: source
@@ -347,6 +385,11 @@ jobs:
         with:
           name: design-repair-${{ github.run_id }}
           path: ${{ runner.temp }}/design-repair
+      - name: Check repair budget before publication and dispatch
+        working-directory: control
+        env:
+          BUDGET_STAGE: repair
+        run: node scripts/technical-design-job-worker.mjs verification-dispatch
       - name: Publish repair and queue another verification run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -378,7 +421,7 @@ jobs:
     permissions: {}
     steps:
       - run: |
-          echo "Verification stopped without passing. PR #${{ inputs.pr_number }} needs human attention." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verification stopped without passing. PR #${{ inputs.pr_number }} has preserved work and needs human attention. Contact the developer." >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
   # Completion notification reads this marker from the trusted run's jobs.
@@ -386,12 +429,22 @@ jobs:
     needs: [checks, review, repair, publish-repair]
     if: always() && needs.checks.result == 'success' && needs.checks.outputs.passed == 'true' && needs.review.result == 'success' && needs.review.outputs.findings == '0' && needs.repair.result == 'skipped' && needs.publish-repair.result == 'skipped'
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check authoritative budget before human handoff
+        env:
+          BUDGET_STAGE: verification
+        run: node scripts/technical-design-job-worker.mjs verification-complete
       - run: echo "Design verification passed."
 
   verification-status:
-    needs: [checks, review, repair, publish-repair]
+    needs: [checks, review, repair, publish-repair, ready]
     if: always() && needs.checks.outputs.head_sha != ''
     runs-on: ubuntu-latest
     permissions:
@@ -405,9 +458,10 @@ jobs:
           CHECKS_PASSED: ${{ needs.checks.outputs.passed }}
           REVIEW_RESULT: ${{ needs.review.result }}
           FINDINGS: ${{ needs.review.outputs.findings }}
+          READY_RESULT: ${{ needs.ready.result }}
         run: |
           state=failure
-          if [[ "$CHECKS_RESULT" == success && "$CHECKS_PASSED" == true && "$REVIEW_RESULT" == success && "$FINDINGS" == 0 ]]; then
+          if [[ "$CHECKS_RESULT" == success && "$CHECKS_PASSED" == true && "$REVIEW_RESULT" == success && "$FINDINGS" == 0 && "$READY_RESULT" == success ]]; then
             state=success
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \

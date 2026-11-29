@@ -44,7 +44,7 @@ export async function budgetAction(
   return data;
 }
 
-function allowance() {
+export function allowance() {
   const value = process.env.AI_DESIGN_BUDGET_USD ?? "";
   if (!/^\d+(\.\d{1,9})?$/.test(value)) return 0;
   const [whole, fraction = ""] = value.split(".");
@@ -152,9 +152,10 @@ export async function budgetResponse(
   client: SupabaseClient<Database>,
   id: string,
   owner: string,
-  stage: "analysis" | "clarification" | "implementation",
+  stage: "analysis" | "clarification" | "implementation" | "verification" | "repair",
   body: Record<string, unknown>,
   request: typeof fetch = fetch,
+  workerScope?: string,
 ): Promise<Response> {
   const keys = new Set(["model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text", "stream", "store", "include", "prompt_cache_key", "service_tier", "max_output_tokens", "truncation", "metadata", "client_metadata"]);
   const tools = body.tools as Array<Record<string, unknown>> | undefined;
@@ -184,6 +185,7 @@ export async function budgetResponse(
   const requestId = randomUUID();
   const admitted = await budgetAction(client, id, owner, "reserve", {
     allowance: limit, request_id: requestId, stage, model: config.aiModel,
+    ...(workerScope ? { worker_scope: workerScope } : {}),
     max_output_tokens: Number(body.max_output_tokens ?? 8192),
   });
   if (admitted.state !== "reserved") throw budgetStop();

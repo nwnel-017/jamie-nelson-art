@@ -173,6 +173,18 @@ export async function completeBudget(env = process.env, request = fetch) {
   await backendPost(workerContext(env), "budget", { action: "complete" }, env, request);
 }
 
+export async function verificationAction(action, env = process.env, request = fetch) {
+  const result = await backendPost(workerContext(env), "verification-budget", {
+    action, stage: required(env, "BUDGET_STAGE"), head: required(env, "EXPECTED_SHA"),
+    contextRunId: required(env, "CONTEXT_RUN_ID"), prNumber: Number(required(env, "PR_NUMBER")),
+  }, env, request);
+  if (action === "authorize") {
+    if (typeof result.token !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.token) || !MODEL.test(result.model)) throw new Error("Invalid verification authorization.");
+    console.log(`::add-mask::${result.token}`);
+    await appendFile(required(env, "GITHUB_OUTPUT"), `token=${result.token}\nmodel=${result.model}\n`);
+  }
+}
+
 // Completion remains a workflow handoff outcome, not verified PR progress.
 export async function reportResult(env = process.env, request = fetch) {
   const context = workerContext(env);
@@ -191,6 +203,10 @@ if (
     result: reportResult,
     authorize: authorizeBudget,
     complete: completeBudget,
+    "verification-authorize": () => verificationAction("authorize"),
+    "verification-complete": () => verificationAction("complete"),
+    "verification-dispatch": () => verificationAction("dispatch"),
+    "review-dispatch": () => backendPost(workerContext(process.env), "budget", { action: "dispatch" }, process.env, fetch),
   };
   const command = commands[process.argv[2]];
   if (!command) throw new Error("Expected claim, prepare, or result.");

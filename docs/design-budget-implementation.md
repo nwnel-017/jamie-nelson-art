@@ -49,3 +49,7 @@ Reviewed against official documentation on 2026-11-28:
 - Offline usage fixtures verify enforcement against documented prices; they do not establish provider invoice behavior, account-specific model availability or failed/disconnected billing guarantees. Session pricing assumptions require final provider-side acceptance evidence.
 - Review/repair workers are unchanged (#45). This slice does not establish the full feature-wide spending guarantee or authorize deployment.
 - No agents were spawned. No PR was created/pushed, issue closed, deployment performed, production/shared data modified or paid inference requested.
+
+## Review/repair follow-up (#45)
+
+Review/repair now use the same budget service and row. See [review/repair evidence](design-budget-review.md) for authorization, dispatch, preservation, executed checks and remaining acceptance limits. The #44 statements above describe the original integration evidence; review/repair are no longer unchanged.

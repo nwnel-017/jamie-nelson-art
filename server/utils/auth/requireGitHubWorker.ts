@@ -27,13 +27,13 @@ export async function verifyGitHubWorkerToken(
   token: string,
   config: PlanningConfig,
   keys = githubKeys,
-  purpose: "planning" | "notification" = "planning",
+  purpose: "planning" | "notification" | "verification" = "planning",
 ): Promise<GitHubWorkerIdentity> {
   try {
     if (token.length > 16384) throw new Error();
     const { payload } = await jwtVerify(token, keys, {
       issuer: "https://token.actions.githubusercontent.com",
-      audience: `${config.backendUrl}/${purpose === "planning" ? "technical-design-jobs" : "design-result-email"}`,
+      audience: `${config.backendUrl}/${purpose === "notification" ? "design-result-email" : "technical-design-jobs"}`,
       algorithms: ["RS256"],
       maxTokenAge: "10m",
       requiredClaims: ["exp", "iat", "sub"],
@@ -41,9 +41,9 @@ export async function verifyGitHubWorkerToken(
     const identity = identitySchema.parse(payload);
     const ref = `refs/heads/${config.workflowRef}`;
     const workflow =
-      purpose === "planning" ? PLANNING_WORKFLOW : "notify-design-result.yml";
+      purpose === "planning" ? PLANNING_WORKFLOW : purpose === "verification" ? "verify-design-pr.yml" : "notify-design-result.yml";
     const validEvent =
-      purpose === "planning"
+      purpose !== "notification"
         ? identity.event_name === "workflow_dispatch" &&
           identity.run_attempt === "1"
         : ["workflow_run", "status"].includes(identity.event_name);
@@ -65,7 +65,7 @@ export async function verifyGitHubWorkerToken(
 export async function requireGitHubWorker(
   event: H3Event,
   config: PlanningConfig,
-  purpose: "planning" | "notification" = "planning",
+  purpose: "planning" | "notification" | "verification" = "planning",
 ): Promise<GitHubWorkerIdentity> {
   const authorization = getHeader(event, "authorization");
   const token = authorization?.match(

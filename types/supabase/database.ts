@@ -15,9 +15,9 @@ export type Database = {
   public: {
     Tables: {
       design_budgets: {
-        Row: { design_request_id: string; spent_nano: number; stages: Json; status: string; stop_reason: string | null; reservation: Json | null }
-        Insert: { design_request_id: string; spent_nano?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null }
-        Update: { spent_nano?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null }
+        Row: { design_request_id: string; spent_nano: number; stages: Json; status: string; stop_reason: string | null; reservation: Json | null; worker: Json | null }
+        Insert: { design_request_id: string; spent_nano?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null; worker?: Json | null }
+        Update: { spent_nano?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null; worker?: Json | null }
         Relationships: [{ foreignKeyName: "design_budgets_design_request_id_fkey"; columns: ["design_request_id"]; isOneToOne: true; referencedRelation: "design_requests"; referencedColumns: ["id"] }]
       }
 

@@ -18,6 +18,8 @@ import { initialDraftAnalysis } from "../../server/utils/agent/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
+import verificationBudgetEndpoint from "../../server/api/agent/technical-jobs/[id]/verification-budget.post";
+import verificationResponses from "../../server/api/agent/technical-jobs/[id]/verification-responses.post";
 import responses from "../../server/api/agent/technical-jobs/[id]/responses.post";
 import clarify from "../../server/api/agent/clarify-requirements/[id].post";
 import { serverSupabaseServiceRole } from "#supabase/server";
@@ -633,3 +635,122 @@ async function implementationJob(db: ReturnType<typeof client>, id: string, run 
     expect((await claimTechnicalDesignJob(db, job.id, run)).claimed).toBe(true);
     return job;
 }
+
+it('independent review and repair workers settle the original balance and cannot reuse completed scopes', async () => {
+  vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+  vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
+  const db = client();
+  const id = await update(db);
+  let server: ReturnType<typeof createServer> | undefined;
+  try {
+    const job = await implementationJob(db, id);
+    await createBudgetModel(config, db, id, 'budget-owner', 'analysis', async () => provider()).generate(input);
+    await createBudgetModel(config, db, id, 'budget-owner', 'clarification', async () => provider()).generate(input);
+    const { generateKeyPair, exportJWK, SignJWT } = await import('jose');
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    const jwk = { ...await exportJWK(publicKey), kid: 'review-test' };
+    const transport = fetch;
+    let calls = 0;
+    vi.stubGlobal('fetch', async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(url).includes('token.actions.githubusercontent.com/.well-known/jwks')) return Response.json({ keys: [jwk] });
+      if (String(url).includes('api.github.com/repos/owner/project/pulls/7')) return Response.json({ state: 'open', head: { sha: 'a'.repeat(40), ref: `agent/design-${id}`, repo: { full_name: 'owner/project' } } });
+      if (String(url) !== 'https://api.openai.com/v1/responses') return transport(url, init);
+      calls++;
+      return new Response(JSON.stringify({ id: 'resp_review', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }));
+    });
+    await budgetResponse({ ...config, aiModel: 'gpt-5.4' }, db, id, 'budget-owner', 'implementation', { model: 'gpt-5.4', input: [] });
+    vi.mocked(serverSupabaseServiceRole).mockReturnValue(db);
+    vi.stubGlobal('setHeader', () => {});
+    vi.stubGlobal('useRuntimeConfig', () => ({ ...config, planningGithubToken: 'fake', planningRepository: 'owner/project', planningRepositoryId: '123', planningWorkflowRef: 'trusted', planningSourceRef: 'master', planningBackendUrl: 'https://backend.test', planningCodexModel: 'gpt-5.4' }));
+    server = createServer(toNodeListener(createApp().use(createRouter().post('/jobs/:id/responses', verificationResponses).post('/jobs/:id/budget', verificationBudgetEndpoint))));
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const send = (token: string, jobId = job.id) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${jobId}/responses`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }),
+    });
+    for (const [runId, stage] of [['45', 'verification'], ['45', 'repair'], ['46', 'verification']] as const) {
+      const scope = { runId, runAttempt: 1, stage, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
+      const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: runId, run_attempt: '1' })
+        .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
+      const budgetRequest = (action: string, extra = {}) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, stage, head: scope.head, contextRunId: '44', prNumber: 7, ...extra }) });
+      expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
+      expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
+      const authorization = await budgetRequest('authorize');
+      expect(authorization.status).toBe(200);
+      const { token } = await authorization.json();
+      expect((await send(token, randomUUID())).status).toBe(401);
+      expect((await send(token)).status).toBe(200);
+      expect((await budgetRequest('complete')).status).toBe(200);
+      if (stage === 'repair') expect((await budgetRequest('dispatch')).status).toBe(200);
+      expect((await send(token)).status).not.toBe(200);
+    }
+    expect(calls).toBe(4);
+    expect(await budgetAction(db, id, 'budget-owner', 'inspect')).toMatchObject({ status: 'running', reservation: null, spent_nano: 4500000, stages: { analysis: { spent_nano: 2050000 }, clarification: { spent_nano: 2050000 }, implementation: { spent_nano: 100000 }, verification: { spent_nano: 200000 }, repair: { spent_nano: 100000 } } });
+  } finally {
+    server?.closeAllConnections();
+    if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await db.from('design_requests').delete().eq('id', id);
+  }
+});
+
+it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'rerun-no-call'] as const)('review/repair %s stops truthfully without resetting or forwarding unauthorized work', async mode => {
+  const { authorizeVerification, verificationBudget } = await import('../../server/services/design-worker-budget.service');
+  vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+  vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
+  const db = client(); const id = await update(db);
+  let server: ReturnType<typeof createServer> | undefined;
+  try {
+    const job = await implementationJob(db, id);
+    const transport = fetch;
+    let calls = 0; let release!: () => void; let entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const active = new Promise<void>(resolve => { entered = resolve; });
+    vi.stubGlobal('fetch', async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(url) !== 'https://api.openai.com/v1/responses') return transport(url, init);
+      calls++; if (mode === 'overlap' && calls === 2) { entered(); await gate; }
+      return new Response(JSON.stringify({ id: 'resp_review', model: 'gpt-5.4', service_tier: 'default', status: 'completed',
+        ...(mode === 'missing' && calls > 1 ? {} : { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }) }));
+    });
+    await budgetResponse({ ...config, aiModel: 'gpt-5.4' }, db, id, 'budget-owner', 'implementation', { model: 'gpt-5.4', input: [] });
+    vi.mocked(serverSupabaseServiceRole).mockReturnValue(db); vi.stubGlobal('setHeader', () => {}); vi.stubGlobal('useRuntimeConfig', () => config);
+    server = createServer(toNodeListener(createApp().use(createRouter().post('/jobs/:id/responses', verificationResponses))));
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const scope = { runId: '45', runAttempt: 1, stage: 'verification' as 'verification' | 'repair', head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
+    const send = (token: string) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/responses`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }) });
+    if (mode === 'exhausted') {
+      vi.stubEnv('AI_DESIGN_BUDGET_USD', '5.2504');
+      await expect(authorizeVerification(db, job.id, scope)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+    } else {
+      let { token } = await authorizeVerification(db, job.id, scope);
+      if (mode === 'overlap') {
+        const pending = send(token); await active;
+        try {
+          expect((await send(token)).status).toBe(409);
+          await expect(authorizeVerification(db, job.id, scope)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
+          expect(await budgetAction(db, id, 'budget-owner', 'inspect')).toMatchObject({ status: 'running', reservation: { stage: 'verification' } });
+        } finally { release(); }
+        expect((await pending).status).toBe(200);
+        await verificationBudget(db, job.id, scope, 'complete');
+        expect(calls).toBe(2); return;
+      }
+      if (mode !== 'no-call') expect((await send(token)).status).toBe(mode === 'missing' ? 422 : 200);
+      if (mode === 'repair-exhausted' || mode === 'rerun-no-call') {
+        await verificationBudget(db, job.id, scope, 'complete');
+        if (mode === 'repair-exhausted') {
+          scope.stage = 'repair'; vi.stubEnv('AI_DESIGN_BUDGET_USD', '5.2505');
+          await expect(authorizeVerification(db, job.id, scope)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+        } else {
+          scope.runId = '46'; ({ token } = await authorizeVerification(db, job.id, scope));
+          await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+        }
+      } else await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+      expect((await send(token)).status).toBe(422);
+    }
+    expect(calls).toBe(['missing', 'repair-exhausted', 'rerun-no-call'].includes(mode) ? 2 : 1);
+    expect(await budgetAction(db, id, 'budget-owner', 'inspect')).toMatchObject({ status: 'stopped', reservation: mode === 'missing' ? { stage: 'verification' } : null });
+    expect((await getRequestWithDraft(db, id, 'budget-owner')).budget_status).toBe('stopped');
+    await expect(authorizeVerification(db, job.id, { ...scope, runId: '47', stage: 'repair' })).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+  } finally {
+    server?.closeAllConnections(); if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await db.from('design_requests').delete().eq('id', id);
+  }
+});

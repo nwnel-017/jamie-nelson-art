@@ -5,7 +5,8 @@ create table public.design_budgets (
   stages jsonb not null default '{}',
   status text not null default 'running' check (status in ('running', 'stopped')),
   stop_reason text,
-  reservation jsonb
+  reservation jsonb,
+  worker jsonb
 );
 alter table public.design_budgets enable row level security;
 revoke all on public.design_budgets from public, anon, authenticated, service_role;
@@ -39,17 +40,13 @@ begin
   insert into public.design_budgets(design_request_id) values (p_id) on conflict do nothing;
   select * into b from public.design_budgets where design_request_id = p_id for update;
   if p_action = 'inspect' then return to_jsonb(b); end if;
-  if p_action = 'reserve' or p_action = 'stop' then
+  if p_action in ('reserve', 'worker_authorize', 'dispatch') then
     if b.status = 'stopped' then return jsonb_build_object('state', 'stopped'); end if;
     if b.reservation is not null then return jsonb_build_object('state', 'busy'); end if;
-    if p_action = 'stop' then
-      update public.design_budgets set status = 'stopped', stop_reason = p_payload->>'reason' where design_request_id = p_id;
-      return jsonb_build_object('state', 'stopped');
-    end if;
     allowance := (p_payload->>'allowance')::bigint;
-    stage := p_payload->>'stage';
-    if allowance is null or allowance <= 0 or allowance > 9007199254740991 or stage is null or stage not in ('analysis', 'clarification', 'implementation', 'verification', 'repair') or coalesce(p_payload->>'request_id', '') = '' then
-      raise exception 'Invalid budget admission';
+    if allowance is null or allowance <= 0 or allowance > 9007199254740991 then
+      update public.design_budgets set status = 'stopped', stop_reason = 'invalid_configuration' where design_request_id = p_id;
+      return jsonb_build_object('state', 'stopped');
     end if;
     model := coalesce(p_payload->>'model', 'gpt-4.1-2025-04-14');
     if model = 'gpt-4.1-2025-04-14' then
@@ -57,11 +54,58 @@ begin
     elsif model in ('gpt-5.4', 'gpt-5.4-2026-03-05') then
       -- Reserve long-context pricing even when the current input is short.
       input_bound := 1050000; input_rate := 5000; cached_rate := 500; output_rate := 22500;
-    else raise exception 'Unsupported budget model'; end if;
+    else
+      update public.design_budgets set status = 'stopped', stop_reason = 'unsupported_provider' where design_request_id = p_id;
+      return jsonb_build_object('state', 'stopped');
+    end if;
     cap := least(8192, coalesce((p_payload->>'max_output_tokens')::bigint, 8192), floor((allowance - b.spent_nano - input_bound * input_rate)::numeric / output_rate)::bigint);
     if cap < 16 then
       update public.design_budgets set status = 'stopped', stop_reason = 'insufficient_funds' where design_request_id = p_id;
       return jsonb_build_object('state', 'stopped');
+    end if;
+  end if;
+  if p_action = 'dispatch' then return to_jsonb(b); end if;
+  if p_action in ('worker_authorize', 'worker_complete', 'worker_inspect') then
+    if b.status <> 'running' then return jsonb_build_object('state', 'stopped'); end if;
+    if p_action = 'worker_authorize' then
+      if not (b.stages ? 'implementation') then
+        update public.design_budgets set status = 'stopped', stop_reason = 'missing_implementation_usage' where design_request_id = p_id;
+        return jsonb_build_object('state', 'stopped');
+      end if;
+      if b.reservation is not null then return jsonb_build_object('state', 'busy'); end if;
+      if b.worker->>'scope' = p_payload->>'scope' then return to_jsonb(b); end if;
+      if b.worker is not null and (not (b.worker->>'complete')::boolean or
+        (p_payload->>'run_id')::bigint < (b.worker->>'run_id')::bigint or
+        ((p_payload->>'run_id') = b.worker->>'run_id' and not (b.worker->>'stage' = 'verification' and p_payload->>'stage' = 'repair'))) then
+        return jsonb_build_object('state', 'conflict');
+      end if;
+      update public.design_budgets set worker = p_payload || jsonb_build_object('complete', false, 'calls', 0) where design_request_id = p_id returning * into b;
+      return to_jsonb(b);
+    end if;
+    if b.worker->>'scope' is distinct from p_payload->>'scope' then return jsonb_build_object('state', 'conflict'); end if;
+    if p_action = 'worker_inspect' then return to_jsonb(b); end if;
+    if b.reservation is not null or coalesce((b.worker->>'calls')::bigint, 0) = 0 then
+      update public.design_budgets set status = 'stopped', stop_reason = 'missing_worker_usage' where design_request_id = p_id;
+      return jsonb_build_object('state', 'stopped');
+    end if;
+    update public.design_budgets set worker = b.worker || '{"complete":true}'::jsonb where design_request_id = p_id returning * into b;
+    return to_jsonb(b);
+  end if;
+  if p_action = 'reserve' or p_action = 'stop' then
+    if b.status = 'stopped' then return jsonb_build_object('state', 'stopped'); end if;
+    if b.reservation is not null then return jsonb_build_object('state', 'busy'); end if;
+    if p_action = 'stop' then
+      update public.design_budgets set status = 'stopped', stop_reason = p_payload->>'reason' where design_request_id = p_id;
+      return jsonb_build_object('state', 'stopped');
+    end if;
+    if p_payload->>'stage' in ('verification', 'repair') and
+      (b.worker->>'scope' is distinct from p_payload->>'worker_scope' or b.worker->>'stage' is distinct from p_payload->>'stage' or coalesce((b.worker->>'complete')::boolean, true)) then
+      return jsonb_build_object('state', 'conflict');
+    end if;
+    allowance := (p_payload->>'allowance')::bigint;
+    stage := p_payload->>'stage';
+    if allowance is null or allowance <= 0 or allowance > 9007199254740991 or stage is null or stage not in ('analysis', 'clarification', 'implementation', 'verification', 'repair') or coalesce(p_payload->>'request_id', '') = '' then
+      raise exception 'Invalid budget admission';
     end if;
     update public.design_budgets set reservation = jsonb_build_object(
       'request_id', p_payload->>'request_id', 'stage', stage,
@@ -99,12 +143,16 @@ begin
   stage := b.reservation->>'stage';
   totals := coalesce(b.stages->stage, '{}');
   totals := jsonb_build_object(
+    'requests', coalesce((totals->>'requests')::bigint, 0) + 1,
     'input_tokens', coalesce((totals->>'input_tokens')::bigint, 0) + used_input,
     'cached_tokens', coalesce((totals->>'cached_tokens')::bigint, 0) + cached,
     'output_tokens', coalesce((totals->>'output_tokens')::bigint, 0) + used_output,
     'spent_nano', coalesce((totals->>'spent_nano')::bigint, 0) + charge
   );
-  update public.design_budgets set spent_nano = b.spent_nano + charge, stages = jsonb_set(b.stages, array[stage], totals), reservation = null where design_request_id = p_id;
+  if stage in ('verification', 'repair') then
+    b.worker := b.worker || jsonb_build_object('calls', coalesce((b.worker->>'calls')::bigint, 0) + 1);
+  end if;
+  update public.design_budgets set worker = b.worker, spent_nano = b.spent_nano + charge, stages = jsonb_set(b.stages, array[stage], totals), reservation = null where design_request_id = p_id;
   return jsonb_build_object('state', 'settled');
 end;
 $$;
