@@ -1,5 +1,11 @@
 # Independent review round 1 response
 
+## Hosted browser startup correction
+
+- Run `46416337541` retained the missing diagnostics: the fixture app returned HTTP 200, while Chromium exited with `chrome_crashpad_handler: --database is required` and both debugger ports refused connections. All six scenarios stopped before agent execution.
+- Chromium's [Linux crash documentation](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/docs/linux/debugging_minidump.md) locates crash reports under `XDG_CONFIG_HOME`. Set the browser subprocess's config/cache directories inside the existing writable `/tmp` mount; retain the read-only filesystem, dropped capabilities, network isolation and non-root user.
+- Root exercised the corrected startup script in the matching locked local Linux image with the production restrictions: debugger ports 9222/9223 returned HTTP 200 with valid WebSocket URLs, and Crashpad database/font-cache errors disappeared. This is local evidence; the hosted x64 rerun is still required. No provider call was made.
+
 - Implementer: GPT 6.1 Sol. Base: `e6ab3e910c976169f7045d4cac54608ad9fe419f`; clean branch `t3/fix-budget-review-findings`, integration ancestry verified before editing.
 - Inputs: `/tmp/design-budget-review-round-1.md`, both referenced independent reports, implementation context and full #42–46 JSON, AGENTS.md, glossary, ADR-0001, implement-spec and TDD skills.
 - No subagents, paid calls, production/shared DB mutations, pushes, PR edits, closures or deployment. PR #47 remains draft.
