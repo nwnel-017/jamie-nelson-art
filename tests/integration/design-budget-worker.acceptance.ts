@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
-import { createApp, createRouter, toNodeListener, defineEventHandler } from 'h3';
+import { createApp, createRouter, toNodeListener, defineEventHandler, readBody } from 'h3';
 import { serverSupabaseServiceRole } from '#supabase/server';
 import responses from '../../server/api/agent/technical-jobs/[id]/responses.post';
 import { budgetAction, createBudgetModel } from '../../server/services/design-budget.service';
@@ -88,6 +88,12 @@ it('actual Action tools and browser share the inherited application balance', as
     const app = createApp().use(createRouter().post('/jobs/:id/responses', defineEventHandler(async event => {
       attempts++;
       try {
+        const body = await readBody(event);
+        await writeFile(`${process.env.RUNNER_TEMP}/request-shape.json`, JSON.stringify({
+          fields: Object.entries(body).map(([key, value]) => ({ key, type: Array.isArray(value) ? 'array' : typeof value })),
+          tools: body.tools?.map((tool: Record<string, unknown>) => ({ type: tool.type, fields: Object.keys(tool) })),
+          input: body.input?.map((item: Record<string, unknown>) => ({ type: item.type, role: item.role })),
+        }));
         const response = await responses(event);
         if (readyToArm && !armed) {
           beforeStop = await baseline(); callsAtArm = calls; armed = true;
@@ -95,6 +101,7 @@ it('actual Action tools and browser share the inherited application balance', as
         return response;
       }
       finally {
+        await writeFile(`${process.env.RUNNER_TEMP}/durable-budget.json`, JSON.stringify(await budgetAction(db, id, owner, 'inspect')));
         if (armed && !checkpoint) {
           const balance = await budgetAction(db, id, owner, 'inspect');
           if (balance.status === 'stopped') {

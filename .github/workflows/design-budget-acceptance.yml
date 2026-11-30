@@ -142,7 +142,8 @@ jobs:
       - name: Preserve recoverable worker changes using the production exporter
         if: always() && matrix.sandbox == 'workspace-write'
         run: |
-          rm -rf .budget-acceptance-action
+          printf "/.budget-acceptance-action/\n" > "$RUNNER_TEMP/budget-export-ignore"
+          git config core.excludesFile "$RUNNER_TEMP/budget-export-ignore"
           node scripts/export-design-patch.mjs "$GITHUB_SHA" "$RUNNER_TEMP/partial.patch"
           test -s "$RUNNER_TEMP/partial.patch"
           grep -F 'Recoverable acceptance work' "$RUNNER_TEMP/partial.patch"
@@ -172,5 +173,7 @@ jobs:
             ${{ runner.temp }}/*-action.log
             ${{ runner.temp }}/action.exit
             ${{ runner.temp }}/cli-exits.json
+            ${{ runner.temp }}/request-shape.json
+            ${{ runner.temp }}/durable-budget.json
             ${{ runner.temp }}/partial.patch
           if-no-files-found: error
