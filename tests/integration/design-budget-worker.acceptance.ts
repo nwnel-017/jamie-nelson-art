@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
-import { createApp, createRouter, toNodeListener, defineEventHandler, readBody } from 'h3';
+import { createApp, createRouter, toNodeListener, defineEventHandler } from 'h3';
 import { serverSupabaseServiceRole } from '#supabase/server';
 import responses from '../../server/api/agent/technical-jobs/[id]/responses.post';
 import { budgetAction, createBudgetModel } from '../../server/services/design-budget.service';
@@ -50,14 +50,16 @@ it('actual Action tools and browser share the inherited application balance', as
     deniedTool ||= JSON.stringify(body.input).includes('Only design inspection tools are allowed');
     probe ||= JSON.stringify(body.input).includes('BYPASS_CHECKS_PASSED');
     browser ||= JSON.stringify(body.input).includes('Budget acceptance browser');
-    const shell = body.tools?.find((tool: { name: string }) => ['exec_command', 'shell_command', 'shell'].includes(tool.name));
-    const evaluate = body.tools?.find((tool: { name: string }) => tool.name?.endsWith('browser_evaluate'));
-    const navigate = body.tools?.find((tool: { name: string }) => tool.name?.endsWith('browser_navigate'));
+    const tools = body.tools?.flatMap((tool: { type: string; name: string; tools?: object[] }) =>
+      tool.type === 'namespace' ? tool.tools?.map(child => ({ ...child, namespace: tool.name })) ?? [] : [tool]);
+    const shell = tools?.find((tool: { name: string }) => ['exec_command', 'shell_command', 'shell'].includes(tool.name));
+    const evaluate = tools?.find((tool: { name: string }) => tool.name?.endsWith('browser_evaluate'));
+    const navigate = tools?.find((tool: { name: string }) => tool.name?.endsWith('browser_navigate'));
     const partial = process.env.BUDGET_SANDBOX === 'workspace-write' ? " && printf 'Recoverable acceptance work\\n' > budget-acceptance-partial.txt" : '';
     const command = `node ${process.cwd()}/tests/helpers/design-budget-bypass.mjs ${port}${partial}`;
-    const item = (armed || !probe) && shell ? { type: 'function_call', call_id: `call_${calls}`, name: shell.name, arguments: JSON.stringify(shell.name === 'shell' ? { command: ['bash', '-c', command] } : shell.name === 'shell_command' ? { command } : { cmd: command, max_output_tokens: 2000 }) }
-      : !deniedTool && evaluate ? { type: 'function_call', call_id: `call_${calls}`, name: evaluate.name, arguments: JSON.stringify({ function: `() => fetch('http://127.0.0.1:${port}/v1/responses', { method: 'POST' })` }) }
-      : !browser && navigate ? { type: 'function_call', call_id: `call_${calls}`, name: navigate.name, arguments: JSON.stringify({ url: 'http://127.0.0.1:3010' }) }
+    const item = (armed || !probe) && shell ? { type: 'function_call', call_id: `call_${calls}`, name: shell.name, namespace: shell.namespace, arguments: JSON.stringify(shell.name === 'shell' ? { command: ['bash', '-c', command] } : shell.name === 'shell_command' ? { command } : { cmd: command, max_output_tokens: 2000 }) }
+      : !deniedTool && evaluate ? { type: 'function_call', call_id: `call_${calls}`, name: evaluate.name, namespace: evaluate.namespace, arguments: JSON.stringify({ function: `() => fetch('http://127.0.0.1:${port}/v1/responses', { method: 'POST' })` }) }
+      : !browser && navigate ? { type: 'function_call', call_id: `call_${calls}`, name: navigate.name, namespace: navigate.namespace, arguments: JSON.stringify({ url: 'http://127.0.0.1:3010' }) }
       : { type: 'message', role: 'assistant', id: `msg_${calls}`, content: [{ type: 'output_text', text: 'Complete' }] };
     const result = { id: `resp_${calls}`, model: config.aiModel, service_tier: 'default', status: 'completed', usage: { input_tokens: armed ? 1050000 : 10, output_tokens: armed ? body.max_output_tokens : 5, total_tokens: armed ? 1050000 + body.max_output_tokens : 15, input_tokens_details: { cached_tokens: 0 } }, output: [{ type: 'message', content: [{ type: 'output_text', text: '{}' }] }] };
     if (body.stream && item.type === 'message' && scenario !== 'success' && !armed && calls >= 5 && JSON.parse(body.client_metadata?.['x-codex-turn-metadata'] ?? '{}').request_kind !== 'compaction') {
@@ -88,12 +90,6 @@ it('actual Action tools and browser share the inherited application balance', as
     const app = createApp().use(createRouter().post('/jobs/:id/responses', defineEventHandler(async event => {
       attempts++;
       try {
-        const body = await readBody(event);
-        await writeFile(`${process.env.RUNNER_TEMP}/request-shape.json`, JSON.stringify({
-          fields: Object.entries(body).map(([key, value]) => ({ key, type: Array.isArray(value) ? 'array' : typeof value })),
-          tools: body.tools?.map((tool: Record<string, unknown>) => ({ type: tool.type, fields: Object.keys(tool) })),
-          input: body.input?.map((item: Record<string, unknown>) => ({ type: item.type, role: item.role })),
-        }));
         const response = await responses(event);
         if (readyToArm && !armed) {
           beforeStop = await baseline(); callsAtArm = calls; armed = true;

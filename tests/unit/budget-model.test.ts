@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createBudgetModel } from "../../server/services/design-budget.service";
+import { budgetResponse, createBudgetModel } from "../../server/services/design-budget.service";
 
 it("unavailable budget storage prevents contacting the provider", async () => {
   vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
@@ -26,4 +26,27 @@ it("unavailable budget storage prevents contacting the provider", async () => {
   ).rejects.toMatchObject({ code: "BUDGET_STOP" });
   expect(request).not.toHaveBeenCalled();
   vi.unstubAllEnvs();
+});
+
+
+it("admits local namespaced tools and rejects hosted or nested tools before sending", async () => {
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "8");
+  try {
+    const leaf = { type: "function", name: "browser_navigate", parameters: {} };
+    const namespace = { type: "namespace", name: "browser", tools: [leaf] };
+    for (const [tool, allowed] of [
+      [namespace, true],
+      [{ ...namespace, tools: [{ type: "custom", name: "local" }] }, true],
+      [{ ...namespace, tools: [{ type: "web_search" }] }, false],
+      [{ ...namespace, tools: [{ type: "mcp", server_url: "https://example.test" }] }, false],
+      [{ ...namespace, tools: [namespace] }, false],
+      [null, false],
+    ] as const) {
+      const rpc = vi.fn(async (_name, args) => ({ data: args.p_action === "reserve" ? { state: "reserved", max_output_tokens: 8192 } : { state: "running" }, error: null }));
+      const request = vi.fn(async () => { throw new Error("controlled transport failure"); });
+      await expect(budgetResponse({ aiProvider: "responses", aiModel: "gpt-5.4", aiApiKey: "fake", aiBaseUrl: "https://api.openai.com/v1" }, { rpc } as never, "update", "owner", "implementation", { model: "gpt-5.4", input: [], tools: [tool] }, request)).rejects.toMatchObject({ code: "BUDGET_STOP" });
+      expect(request).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(rpc.mock.calls.map(([, args]) => args.p_action)).toEqual(allowed ? ["reserve", "uncertain"] : ["stop"]);
+    }
+  } finally { vi.unstubAllEnvs(); }
 });

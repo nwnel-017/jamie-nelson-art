@@ -82,3 +82,14 @@ New startup evidence and remaining acceptance:
 - Reproduced the app/browser/proxy locally in uniquely named disposable containers with the same read-only filesystems, dropped capabilities, no-new-privileges, PID/tmpfs limits and isolated internal network. App 3010 and Chromium loopback 9222 through internal 9223 to proxy 9222 both returned 200; evidence `/tmp/budget-browser-local-evidence/`. Existing local ARM browser image was used with the current startup script mounted read-only. Exact amd64 image rebuild could not fetch base-image metadata (registry timeout; `/tmp/budget-browser-build.log`). **CI startup cause is not reproduced or fixed.** No speculative network/security relaxation was made.
 - Both acceptance and production review now independently probe app/debugger readiness with bounded requests. An EXIT trap captures all three containers' inspect/logs, network inspection, external curl diagnostics, internal loopback/debugger-forwarder probes and proxy DNS/HTTP probes before drop-sudo removes Docker access. Artifacts are retained even if startup prevents creation of `provider.log`.
 - Root must run actual Linux CI, inspect startup diagnostics if readiness fails, and then verify all six matrix jobs and their host/CLI/partial-work evidence. Actual combined stop/browser/Action execution remains pending. Live OIDC issuance is separate from this scoped-token fixture. Provider failure/disconnection invoice bounds remain the external unresolved P1; #42/#46 remain unaccepted.
+
+
+## CI corrections after run 46420151223
+
+- Diagnosis subagent reproduced request-body consumption and namespace rejection using production functions. Four jobs failed HTTP 400 because diagnostics drained the stream; two failed before startup on ECR HTTP 429. The retry wrapper ran and failed its baseline assertion.
+- Removed the diagnostic pre-read, admitted one namespace level containing only local function/custom tools, and preserved namespace on fake-provider tool calls. Hosted and nested tools remain rejected before provider contact.
+- Browser image acquisition now uses the equivalent Docker Hub official Node image instead of the throttled ECR mirror.
+- Executed: lint/typecheck, 131 root tests, production build, focused disposable Supabase namespace settlement test, whitespace check. Namespace regression failed before the fix and passed afterward.
+- Broader disposable Supabase integration: 26 passed, 16 failed on pre-existing duplicate `github_run_id=44` fixtures before the changed path; focused settlement passed independently. Old PostgREST port 55446 was unavailable.
+- Hosted Linux acceptance has not yet passed. Provider failure/disconnection invoice bounds remain unproven; PR stays draft and #42/#46 remain unaccepted.
+- Protocol references: https://developers.openai.com/api/reference/typescript/resources/responses and pinned Codex `rust-v0.169.0/codex-rs/protocol/src/models.rs` (function calls carry `namespace`).

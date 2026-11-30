@@ -821,3 +821,19 @@ it('reserves image billing separately from the text context ceiling before forwa
     expect(await budgetAction(db, id, 'budget-owner', 'inspect')).toMatchObject({ status: 'running', reservation: null, spent_nano: 30077500 });
   } finally { await db.from('design_requests').delete().eq('id', id); }
 });
+
+
+it("settles namespaced local tools against the durable allowance", async () => {
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "3");
+  const db = client();
+  const id = await update(db);
+  try {
+    await budgetResponse(config, db, id, "budget-owner", "analysis", {
+      model: config.aiModel, input: [],
+      tools: [{ type: "namespace", name: "local", tools: [{ type: "function", name: "inspect", parameters: {} }] }],
+    }, async () => provider());
+    expect(await budgetAction(db, id, "budget-owner", "inspect")).toMatchObject({
+      status: "running", reservation: null, stages: { analysis: { input_tokens: 1000, output_tokens: 100 } },
+    });
+  } finally { await db.from("design_requests").delete().eq("id", id); }
+});

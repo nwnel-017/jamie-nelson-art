@@ -146,6 +146,21 @@ export function createBudgetModel(
   };
 }
 
+function localTool(tool: unknown): boolean {
+  if (!tool || typeof tool !== "object") return false;
+  const value = tool as Record<string, unknown>;
+  return ["function", "custom"].includes(String(value.type)) && typeof value.name === "string" && !!value.name.trim();
+}
+
+function supportedTool(tool: unknown): boolean {
+  if (localTool(tool)) return true;
+  if (!tool || typeof tool !== "object") return false;
+  const value = tool as Record<string, unknown>;
+  return value.type === "namespace" && typeof value.name === "string" && !!value.name.trim() &&
+    Object.keys(value).every(key => ["type", "name", "description", "tools"].includes(key)) &&
+    Array.isArray(value.tools) && value.tools.every(localTool);
+}
+
 // Both application analysis and external workers send inference only here.
 export async function budgetResponse(
   config: VerificationModelConfig,
@@ -184,7 +199,7 @@ export async function budgetResponse(
     Object.keys(body).every((key) => keys.has(key)) &&
     (!body.service_tier || body.service_tier === "default") &&
     (!body.store || body.store === false) &&
-    (!tools || (Array.isArray(tools) && tools.every((tool) => ["function", "custom"].includes(String(tool.type))))) &&
+    (!tools || (Array.isArray(tools) && tools.every(supportedTool))) &&
     (body.stream === undefined || typeof body.stream === "boolean") &&
     (body.max_output_tokens === undefined || (Number.isSafeInteger(body.max_output_tokens) && Number(body.max_output_tokens) >= 16));
   const limit = allowance();

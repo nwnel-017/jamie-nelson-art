@@ -53,14 +53,14 @@ jobs:
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=256m \
             --mount type=bind,src="$PWD/tests/helpers/design-budget-browser-app.mjs",dst=/app.mjs,readonly \
-            public.ecr.aws/docker/library/node:22-bookworm-slim node /app.mjs
+            docker.io/library/node:22-bookworm-slim node /app.mjs
           docker run --detach --name design-review-browser --network container:design-review-app \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=512m design-review-browser
           docker run --detach --name design-review-proxy --network bridge \
             --read-only --cap-drop ALL --security-opt no-new-privileges --user node \
             --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 --publish 127.0.0.1:9222:9222 \
-            public.ecr.aws/docker/library/node:22-bookworm-slim \
+            docker.io/library/node:22-bookworm-slim \
             node --input-type=module -e "$(cat scripts/design-browser-proxy.mjs)"
           docker network connect design-review design-review-proxy
           for attempt in {1..60}; do
