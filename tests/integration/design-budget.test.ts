@@ -543,7 +543,7 @@ it.each(["short", "long"])("Implementation %s context settles on the original an
   } finally { await db.from("design_requests").delete().eq("id", id); }
 });
 
-it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "missing", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
+it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "failed", "truncated", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "missing", "failed", "truncated", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
   const { authorizeWorker, workerBudget } = await import("../../server/services/design-worker-budget.service");
   const { finishTechnicalDesignJob } = await import("../../server/services/technical-design-jobs.service");
   vi.stubEnv("AI_DESIGN_BUDGET_USD", "6");
@@ -571,7 +571,8 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "dr
       calls++;
       if (mode === "overlap") { entered(); await gate; }
       const payload = JSON.parse(String(init?.body));
-      if (mode === "drop") return new Response('data: {"type":"response.created","response":{"id":"resp_worker"}}\n\n');
+      if (mode === "failed") return new Response("Controlled failure", { status: 503 });
+      if (mode === "drop" || mode === "truncated") return new Response('data: {"type":"response.created","response":{"id":"resp_worker"}}\n\n');
       const event = (type: string, data: object) => 'data: ' + JSON.stringify({ type, ...data }) + '\n\n';
       const prefix = mode === "http" || mode === "missing" ? "" : event("response.created", { response: { id: `resp_${calls}` } }) + event("response.output_item.done", { item: calls === 1 ? {
         type: "function_call", call_id: "call_1", name: "get_goal", arguments: "{}",
@@ -590,6 +591,7 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "dr
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(mode === "state" ? { ...body, input: [{ type: "item_reference", id: "unresolved" }] } : mode === "hosted-tool" ? { ...body, tools: [{ type: "web_search" }, { type: "image_generation" }, { type: "mcp", server_url: "https://controlled.invalid" }] } : mode === "forged-update" ? { ...body, update_id: randomUUID(), stage: "analysis" } : mode === "alternate-provider" ? { ...body, model: "foreign-model", base_url: "https://controlled.invalid" } : body),
     });
     expect((await send(randomUUID())).status).toBe(401);
+    const before = await budgetAction(client(), id, "budget-owner", "inspect");
     if (mode === "overlap") {
       const pending = send();
       await active;
@@ -603,12 +605,20 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "dr
       const { runBudgetCli } = await import("../helpers/design-budget-cli.mjs");
       const result = await runBudgetCli(`http://127.0.0.1:${address.port}/jobs/${job.id}/responses`, token, mode === "compact");
       if (mode !== "drop") expect(result.code, result.stderr).toBe(0);
-    } else expect((await send()).status).toBe(["missing", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 422 : 200);
-    if (["missing", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
+    } else expect((await send()).status).toBe(["missing", "failed", "truncated", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 422 : 200);
+    if (["missing", "failed", "truncated", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
       const attempted = await db.rpc("finish_technical_design_job", { p_job_id: job.id, p_run_id: run.runId, p_run_attempt: 1 });
       expect(attempted.data).toBe(false);
       await expect(finishTechnicalDesignJob(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({ status: "stopped", reservation: ["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? null : { stage: "implementation" } });
+      const stopped = await budgetAction(client(), id, "budget-owner", "inspect");
+      if (["missing", "failed", "truncated", "drop"].includes(mode)) {
+        expect(stopped).toMatchObject({ stop_reason: "unknown_usage", spent_nano: before.spent_nano });
+        expect(stopped.stages).toEqual(before.stages);
+      }
+      expect((await send()).status).toBe(422);
+      await expect(authorizeWorker(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
+      expect(await budgetAction(client(), id, "budget-owner", "inspect")).toEqual(stopped);
       expect(calls).toBe(["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 0 : 1);
     } else {
       expect(calls).toBeGreaterThanOrEqual(["http", "overlap"].includes(mode) ? 1 : 2);

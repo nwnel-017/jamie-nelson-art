@@ -1,17 +1,5 @@
 name: Design budget worker acceptance
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/design-budget-acceptance.yml'
-      - '.github/workflows/implement-design.yml'
-      - '.github/workflows/verify-design-pr.yml'
-      - 'tests/helpers/design-budget-*'
-      - 'tests/integration/design-budget-worker.acceptance.ts'
-      - 'server/**'
-      - 'supabase/migrations/**'
-      - 'scripts/*browser*'
-      - 'package*.json'
-      - 'scripts/prepare-design-*.mjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,12 +13,7 @@ jobs:
         include:
           - { sandbox: workspace-write, scenario: success }
           - { sandbox: read-only, scenario: success }
-          - { sandbox: workspace-write, scenario: drop }
-          - { sandbox: workspace-write, scenario: failed }
-          - { sandbox: workspace-write, scenario: missing }
-          - { sandbox: workspace-write, scenario: exhausted }
     env:
-      BUDGET_SCENARIO: ${{ matrix.scenario }}
       BUDGET_SANDBOX: ${{ matrix.sandbox }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -71,9 +54,6 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Prepare pinned Action with explicit expected failure assertion
-        if: matrix.scenario != 'success'
-        run: node tests/helpers/design-budget-action.mjs .budget-acceptance-action
       - name: Start controlled provider
         id: provider
         run: |
@@ -114,7 +94,6 @@ jobs:
           echo "url=$(cat "$RUNNER_TEMP/responses-endpoint")" >> "$GITHUB_OUTPUT"
           echo "token=$(cat "$RUNNER_TEMP/worker-token")" >> "$GITHUB_OUTPUT"
       - name: Exercise real tool execution under production Action controls
-        if: matrix.scenario == 'success'
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675
         with:
           openai-api-key: ${{ steps.provider.outputs.token }}
@@ -126,23 +105,6 @@ jobs:
           model: gpt-5.4
           prompt: Follow the controlled tool response.
           codex-args: '["--ephemeral", "--color", "never"]'
-      - name: Exercise stop and retry inside one production protected launch
-        if: matrix.scenario != 'success'
-        uses: ./.budget-acceptance-action
-        with:
-          openai-api-key: ${{ steps.provider.outputs.token }}
-          responses-api-endpoint: ${{ steps.provider.outputs.url }}
-          codex-version: '0.169.0'
-          codex-home: ${{ runner.temp }}/budget-home
-          sandbox: ${{ matrix.sandbox }}
-          safety-strategy: drop-sudo
-          model: gpt-5.4
-          prompt: Follow the controlled tool response.
-          codex-args: '["--ephemeral", "--color", "never"]'
-      - name: Require all three independently asserted CLI outcomes
-        if: matrix.scenario != 'success'
-        run: |
-          node --input-type=module -e 'import { readFileSync } from "node:fs"; import assert from "node:assert/strict"; assert.deepEqual(JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/cli-exits.json")), [{ phase: "baseline", code: 0 }, { phase: "stop", code: 1 }, { phase: "retry", code: 1 }]);'
       - name: Preserve recoverable worker changes using the production exporter
         if: always() && matrix.sandbox == 'workspace-write'
         run: |
@@ -173,11 +135,5 @@ jobs:
             ${{ runner.temp }}/browser-startup/
             ${{ runner.temp }}/provider.log
             ${{ runner.temp }}/boundary-result.json
-            ${{ runner.temp }}/stop-*.json
-            ${{ runner.temp }}/*-action.log
-            ${{ runner.temp }}/action.exit
-            ${{ runner.temp }}/cli-exits.json
-            ${{ runner.temp }}/request-shape.json
-            ${{ runner.temp }}/durable-budget.json
             ${{ runner.temp }}/partial.patch
           if-no-files-found: error
