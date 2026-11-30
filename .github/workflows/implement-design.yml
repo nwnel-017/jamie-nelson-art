@@ -80,7 +80,7 @@ jobs:
   implement:
     needs: claim
     if: needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
     outputs:
       base_sha: ${{ steps.base.outputs.sha }}
     permissions:

@@ -3,10 +3,14 @@ import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import * as h3 from "h3";
-import { client, owner, setResponses } from "./requirements-boundaries";
+import { client, owner, setResponses, fakeResponses } from "./requirements-boundaries";
 import { getCanvaVerifiers } from "../../server/utils/agent/canva";
 
 export async function startRequirementsServer(output: string) {
+  process.env.AI_DESIGN_BUDGET_USD = "6";
+  const transport = globalThis.fetch;
+  globalThis.fetch = (url, init) => String(url) === "https://api.openai.com/v1/responses"
+    ? fakeResponses() : transport(url, init);
   Object.assign(globalThis, {
     defineEventHandler: h3.defineEventHandler,
     setHeader: h3.setHeader,
@@ -17,6 +21,10 @@ export async function startRequirementsServer(output: string) {
       canvaAllowedUserIds: owner,
       canvaExportHosts: "export-download.canva.com",
       maxAnalyzeAttempts: 4,
+      aiProvider: "responses",
+      aiModel: "gpt-4.1-2025-04-14",
+      aiApiKey: "fake-only",
+      aiBaseUrl: "https://api.openai.com/v1",
     }),
   });
   const verifiers = getCanvaVerifiers("requirements-e2e");
@@ -74,6 +82,7 @@ export async function startRequirementsServer(output: string) {
     client,
     setResponses,
     async close() {
+      globalThis.fetch = transport;
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

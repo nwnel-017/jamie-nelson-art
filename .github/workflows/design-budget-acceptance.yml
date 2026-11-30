@@ -5,15 +5,20 @@ on:
       - '.github/workflows/design-budget-acceptance.yml'
       - '.github/workflows/implement-design.yml'
       - '.github/workflows/verify-design-pr.yml'
-      - 'tests/helpers/design-budget-*.mjs'
+      - 'tests/helpers/design-budget-*'
+      - 'tests/integration/design-budget-worker.acceptance.ts'
+      - 'server/**'
+      - 'supabase/migrations/**'
+      - 'scripts/*browser*'
+      - 'package*.json'
       - 'scripts/prepare-design-*.mjs'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   worker-boundary:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +30,34 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - run: npm ci
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.1.0
+      - run: supabase start -x realtime,imgproxy,postgres-meta
+      - name: Start production browser boundary
+        run: |
+          docker build -f scripts/design-browser-tools.Dockerfile -t design-review-browser .
+          docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated design-review
+          docker run --detach --name design-review-app --network design-review \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=256m \
+            --mount type=bind,src="$PWD/tests/helpers/design-budget-browser-app.mjs",dst=/app.mjs,readonly \
+            public.ecr.aws/docker/library/node:22-bookworm-slim node /app.mjs
+          docker run --detach --name design-review-browser --network container:design-review-app \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=512m design-review-browser
+          docker run --detach --name design-review-proxy --network bridge \
+            --read-only --cap-drop ALL --security-opt no-new-privileges --user node \
+            --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 --publish 127.0.0.1:9222:9222 \
+            public.ecr.aws/docker/library/node:22-bookworm-slim \
+            node --input-type=module -e "$(cat scripts/design-browser-proxy.mjs)"
+          docker network connect design-review design-review-proxy
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:3010 > /dev/null && curl --fail --silent http://127.0.0.1:9222/json/version > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
       - name: Start controlled provider
         id: provider
         run: |
@@ -33,20 +66,38 @@ jobs:
           approval_policy = "never"
           web_search = "disabled"
           project_doc_max_bytes = 0
+          model_auto_compact_token_limit = 1
           [features]
           multi_agent = false
           multi_agent_v2 = false
           [agents]
           enabled = false
           CONFIG
-          node tests/helpers/design-budget-boundary.mjs "$RUNNER_TEMP" > "$RUNNER_TEMP/provider.log" 2>&1 &
-          for i in {1..50}; do [[ -s "$RUNNER_TEMP/endpoint" ]] && break; sleep 0.1; done
-          echo "url=$(cat "$RUNNER_TEMP/endpoint")" >> "$GITHUB_OUTPUT"
+          cat >> "$RUNNER_TEMP/budget-home/config.toml" <<CONFIG
+          [mcp_servers.browser]
+          command = "node"
+          args = ["$PWD/scripts/design-browser-mcp.mjs", "--viewport-size", "1280x900"]
+          [mcp_servers.browser.env]
+          DESIGN_BROWSER_CDP = "http://127.0.0.1:9222"
+          DESIGN_BROWSER_AUDIT = "$RUNNER_TEMP/browser-audit.jsonl"
+          DESIGN_BROWSER_COMMIT = "$GITHUB_SHA"
+          CONFIG
+          eval "$(supabase status -o env)"
+          (
+            set +e
+            SUPABASE_URL="$API_URL" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+              node node_modules/vitest/vitest.mjs run --config tests/helpers/design-budget-worker.config.ts > "$RUNNER_TEMP/provider.log" 2>&1
+            echo $? > "$RUNNER_TEMP/provider.exit"
+          ) &
+          for i in {1..100}; do [[ -s "$RUNNER_TEMP/endpoint" ]] && break; sleep 0.1; done
+          test -s "$RUNNER_TEMP/worker-token"
+          echo "url=$(cat "$RUNNER_TEMP/responses-endpoint")" >> "$GITHUB_OUTPUT"
+          echo "token=$(cat "$RUNNER_TEMP/worker-token")" >> "$GITHUB_OUTPUT"
       - name: Exercise real tool execution under production Action controls
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675
         with:
-          openai-api-key: fake-scoped-budget-token
-          responses-api-endpoint: ${{ steps.provider.outputs.url }}/responses
+          openai-api-key: ${{ steps.provider.outputs.token }}
+          responses-api-endpoint: ${{ steps.provider.outputs.url }}
           codex-version: '0.169.0'
           codex-home: ${{ runner.temp }}/budget-home
           sandbox: ${{ matrix.sandbox }}
@@ -56,6 +107,16 @@ jobs:
           codex-args: '["--ephemeral", "--color", "never"]'
       - name: Require executable bypass evidence
         run: curl --fail --max-time 10 "$(cat "$RUNNER_TEMP/endpoint")/assert" | tee "$RUNNER_TEMP/boundary-result.json"
+      - name: Require host settlement assertions
+        run: |
+          for attempt in {1..50}; do
+            if [[ -s "$RUNNER_TEMP/provider.exit" ]]; then
+              test "$(cat "$RUNNER_TEMP/provider.exit")" = 0
+              exit $?
+            fi
+            sleep 0.1
+          done
+          exit 1
       - name: Retain actual worker evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

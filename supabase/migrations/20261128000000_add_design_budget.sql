@@ -58,6 +58,13 @@ begin
       update public.design_budgets set status = 'stopped', stop_reason = 'unsupported_provider' where design_request_id = p_id;
       return jsonb_build_object('state', 'stopped');
     end if;
+    -- Cover image billing independently of the text context and include rounding.
+    if coalesce((p_payload->>'image_count')::bigint, 0) not between 0 and 1500 then
+      update public.design_budgets set status = 'stopped', stop_reason = 'unsupported_provider' where design_request_id = p_id;
+      return jsonb_build_object('state', 'stopped');
+    end if;
+    input_bound := input_bound + coalesce((p_payload->>'image_count')::bigint, 0) *
+      case when model = 'gpt-4.1-2025-04-14' then 1445 else 12001 end;
     cap := least(8192, coalesce((p_payload->>'max_output_tokens')::bigint, 8192), floor((allowance - b.spent_nano - input_bound * input_rate)::numeric / output_rate)::bigint);
     if cap < 16 then
       update public.design_budgets set status = 'stopped', stop_reason = 'insufficient_funds' where design_request_id = p_id;

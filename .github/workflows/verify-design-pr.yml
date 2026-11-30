@@ -120,7 +120,7 @@ jobs:
   review:
     needs: checks
     if: needs.checks.outputs.passed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
     permissions:
       contents: read
       actions: read
@@ -262,7 +262,7 @@ jobs:
         needs.checks.outputs.passed != 'true' ||
         (needs.review.result == 'success' && needs.review.outputs.findings != '0')
       )
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
     permissions:
       contents: read
       actions: read

@@ -578,7 +578,7 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "dr
       } : { type: "message", role: "assistant", id: `msg_${calls}`, content: [{ type: "output_text", text: "Complete" }] } });
       if (payload.client_metadata?.["x-codex-turn-metadata"]) kinds.push(JSON.parse(payload.client_metadata["x-codex-turn-metadata"]).request_kind);
       return new Response(prefix + 'data: ' + JSON.stringify({ type: "response.completed", response: {
-        id: "resp_worker", model: "gpt-5.4", service_tier: "default", status: "completed",
+        id: `resp_${calls}`, model: "gpt-5.4", service_tier: "default", status: "completed",
         ...(mode === "missing" ? {} : { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }),
       } }) + '\n\n');
     });
@@ -764,8 +764,8 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
   const upstream = createServer((_req, res) => { calls++; forwarded(); res.end('{}'); });
   upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
   const url = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
-  const child = fork('tests/helpers/design-budget-crash.ts', [process.env.BUDGET_POSTGREST_URL!, id, mode, url], {
-    execArgv: ['--import', 'tsx'], env: { PATH: process.env.PATH, AI_DESIGN_BUDGET_USD: '6' }, silent: true,
+  const child = fork('tests/helpers/design-budget-crash.ts', [process.env.BUDGET_POSTGREST_URL ?? process.env.SUPABASE_URL!, id, mode, url], {
+    execArgv: ['--import', 'tsx'], env: { PATH: process.env.PATH, AI_DESIGN_BUDGET_USD: '6', BUDGET_POSTGREST_URL: process.env.BUDGET_POSTGREST_URL, SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY }, silent: true,
   });
   let errors = ''; child.stderr?.on('data', chunk => { errors += chunk; });
   try {
@@ -785,4 +785,39 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
     child.kill('SIGKILL'); upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));
     await db.from('design_requests').delete().eq('id', id);
   }
+});
+
+
+it.each(['identity', 'status', 'error', 'empty-id', 'cached-overflow', 'response-id', 'event-name', 'after-terminal'])('retains uncertain usage for inconsistent %s responses', async mode => {
+  vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+  const db = client(); const id = await update(db);
+  const result = { id: mode === 'empty-id' ? '' : 'resp_final', model: config.aiModel, service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: mode === 'cached-overflow' ? 11 : 0 } } };
+  const stream = !['empty-id', 'cached-overflow'].includes(mode);
+  const events = [
+    { type: 'response.created', response: { id: mode === 'identity' ? 'resp_other' : result.id } },
+    ...(mode === 'error' ? [{ type: 'error', message: 'failed' }] : []),
+    ...(mode === 'response-id' ? [{ type: 'response.output_text.delta', response_id: 'resp_other', delta: 'text' }] : []),
+    { type: mode === 'status' ? 'response.failed' : 'response.completed', response: result },
+    ...(mode === 'after-terminal' ? [{ type: 'response.output_text.delta', delta: 'late' }] : []),
+  ];
+  const fake = vi.fn(async () => new Response(stream ? events.map(event => `${mode === 'event-name' ? 'event: response.failed\n' : ''}data: ${JSON.stringify(event)}\n\n`).join('') : JSON.stringify(result)));
+  try {
+    await expect(budgetResponse(config, db, id, 'budget-owner', 'analysis', { model: config.aiModel, input: [], stream }, fake)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+    expect(await budgetAction(db, id, 'budget-owner', 'inspect')).toMatchObject({ status: 'stopped', spent_nano: 0, reservation: { stage: 'analysis' } });
+    expect(fake).toHaveBeenCalledTimes(1);
+  } finally { await db.from('design_requests').delete().eq('id', id); }
+});
+
+it('reserves image billing separately from the text context ceiling before forwarding', async () => {
+  vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+  const db = client(); const id = await update(db);
+  try {
+    await budgetResponse({ ...config, aiModel: 'gpt-5.4' }, db, id, 'budget-owner', 'analysis', {
+      model: 'gpt-5.4', input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,ZmFrZQ==', detail: 'original' }] }],
+    }, async () => {
+      expect(await budgetAction(client(), id, 'budget-owner', 'inspect')).toMatchObject({ reservation: { amount_nano: 5494325000 } });
+      return Response.json({ id: 'resp_image', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 12001, output_tokens: 5, total_tokens: 12006, input_tokens_details: { cached_tokens: 0 } } });
+    });
+    expect(await budgetAction(db, id, 'budget-owner', 'inspect')).toMatchObject({ status: 'running', reservation: null, spent_nano: 30077500 });
+  } finally { await db.from('design_requests').delete().eq('id', id); }
 });

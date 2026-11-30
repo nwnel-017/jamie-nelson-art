@@ -167,7 +167,17 @@ export async function budgetResponse(
     }
     return ["reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "compaction"].includes(item.type);
   });
-  const supported = boundedInput && config.aiProvider === "responses" &&
+  let imageCount = 0;
+  let validImages = true;
+  JSON.stringify(body.input, (_key, value) => {
+    if (value?.type === "input_image") {
+      imageCount++;
+      validImages &&= typeof value.image_url === "string" &&
+        [undefined, "auto", "low", "high", ...(config.aiModel.startsWith("gpt-5.4") ? ["original"] : [])].includes(value.detail);
+    }
+    return value;
+  });
+  const supported = validImages && imageCount <= 1500 && boundedInput && config.aiProvider === "responses" &&
     ["gpt-4.1-2025-04-14", "gpt-5.4", "gpt-5.4-2026-03-05"].includes(config.aiModel) &&
     body.model === config.aiModel &&
     config.aiBaseUrl.replace(/\/$/, "") === "https://api.openai.com/v1" && !!config.aiApiKey.trim() &&
@@ -184,7 +194,7 @@ export async function budgetResponse(
   }
   const requestId = randomUUID();
   const admitted = await budgetAction(client, id, owner, "reserve", {
-    allowance: limit, request_id: requestId, stage, model: config.aiModel,
+    allowance: limit, image_count: imageCount, request_id: requestId, stage, model: config.aiModel,
     ...(workerScope ? { worker_scope: workerScope } : {}),
     max_output_tokens: Number(body.max_output_tokens ?? 8192),
   });
@@ -212,18 +222,27 @@ export async function budgetResponse(
     if (body.stream) {
       const events = bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
         const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
-        return data && data !== "[DONE]" ? [JSON.parse(data)] : [];
+        if (!data || data === "[DONE]") return [];
+        const event = JSON.parse(data);
+        const name = block.split(/\r?\n/).find((line) => line.startsWith("event:"))?.slice(6).trim();
+        if (name && name !== event.type) throw new Error("Inconsistent stream event");
+        return [event];
       });
       const terminals = events.filter((item) => ["response.completed", "response.incomplete", "response.failed"].includes(item.type));
-      if (terminals.length !== 1) throw new Error("Unknown stream usage");
-      result = terminals[0].response;
+      if (terminals.length !== 1 || events.at(-1) !== terminals[0] || events.some((item) => item.type === "error")) throw new Error("Unknown stream usage");
+      const terminal = terminals[0].response;
+      if (terminals[0].type !== `response.${terminal?.status}` ||
+        events.some((item) => (item.response && item.response.id !== terminal?.id) || (item.response_id !== undefined && item.response_id !== terminal?.id)))
+        throw new Error("Inconsistent stream usage");
+      result = terminal;
     } else result = JSON.parse(bytes.toString("utf8"));
     const usage = result?.usage;
     if (!result || ![config.aiModel, ...(config.aiModel === "gpt-5.4" ? ["gpt-5.4-2026-03-05"] : [])].includes(result.model) ||
-      result.service_tier !== "default" || typeof result.id !== "string" ||
+      result.service_tier !== "default" || typeof result.id !== "string" || !result.id.trim() ||
       !["completed", "incomplete", "failed"].includes(result.status) || !usage ||
       ![usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.input_tokens_details?.cached_tokens].every((n) => Number.isSafeInteger(n) && n >= 0) ||
       usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
+      usage.input_tokens_details.cached_tokens > usage.input_tokens ||
       (usage.output_tokens_details?.reasoning_tokens !== undefined &&
         (!Number.isSafeInteger(usage.output_tokens_details.reasoning_tokens) || usage.output_tokens_details.reasoning_tokens < 0 || usage.output_tokens_details.reasoning_tokens > usage.output_tokens))) throw new Error("Unknown usage");
     const settled = await budgetAction(client, id, owner, "settle", {

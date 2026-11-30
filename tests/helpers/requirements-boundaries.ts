@@ -28,14 +28,16 @@ export function setResponses(values: Array<DraftAnalysis | Error>) {
   responses = [...values];
 }
 export const serverSupabaseServiceRole = () => client;
-export const createVerificationModel = () => ({
-  generate: async () => {
-    const response = responses.shift();
-    if (!response) throw new Error("Unexpected model call");
-    if (response instanceof Error) throw response;
-    return { text: JSON.stringify(response) };
-  },
-});
+export async function fakeResponses() {
+  const response = responses.shift();
+  if (!response) throw new Error("Unexpected model call");
+  return Response.json({
+    id: `resp_${randomUUID()}`, model: "gpt-4.1-2025-04-14", service_tier: "default",
+    status: response instanceof Error ? "failed" : "completed",
+    usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150, input_tokens_details: { cached_tokens: 0 } },
+    output: response instanceof Error ? [] : [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(response) }] }],
+  });
+}
 export const downloadImage = async () =>
   sharp({
     create: { width: 2, height: 3, channels: 4, background: "blue" },

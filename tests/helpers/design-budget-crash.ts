@@ -3,7 +3,8 @@ import { createBudgetModel } from '../../server/services/design-budget.service';
 
 const [url, id, mode, upstream] = process.argv.slice(2) as [string, string, string, string];
 if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Disposable local DB required');
-const db = createClient(url, 'fake', { global: { fetch: (target, init) => {
+const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY ?? 'fake', { global: { fetch: (target, init) => {
+  if (!process.env.BUDGET_POSTGREST_URL) return fetch(target, init);
   const headers = new Headers(init?.headers);
   headers.delete('authorization');
   return fetch(String(target).replace('/rest/v1/', '/'), { ...init, headers });
