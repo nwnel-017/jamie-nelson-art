@@ -9,7 +9,7 @@ import {
   claimJob,
   reportResult,
   validateClaim,
-} from "../../scripts/technical-design-job-worker.mjs";
+} from "../../../scripts/technical-design-job-worker.mjs";
 
 const id = "12345678-1234-4234-8234-123456789abc";
 const input = {
@@ -112,5 +112,36 @@ test("result reports implementation handoff without generated technical output",
     assert.deepEqual(JSON.parse(io.calls[1].options.body), {
       status: outcome === "success" ? "completed" : "failed",
     });
+  }
+});
+
+test("the implementation model receives no production database credentials or worker identity", () => {
+  const workflow = parse(
+    readFileSync(".github/workflows/implement-design.yml", "utf8"),
+  );
+  const job = workflow.jobs.implement;
+  assert.equal(
+    job.environment,
+    undefined,
+    "Model job must not load production environment secrets",
+  );
+  assert.deepEqual(job.permissions, { contents: "read" });
+  const secrets = [
+    ...JSON.stringify({ env: workflow.env, job }).matchAll(
+      /secrets\.([A-Z_]+)/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual(
+    secrets,
+    ["OPENAI_API_KEY"],
+    "Only model authentication belongs in the model job",
+  );
+  const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
+  assert.equal(agent.with.sandbox, "workspace-write");
+  assert.equal(agent.with["safety-strategy"], "drop-sudo");
+  for (const checkout of job.steps.filter((step) =>
+    step.uses?.startsWith("actions/checkout"),
+  )) {
+    assert.equal(checkout.with["persist-credentials"], false);
   }
 });
