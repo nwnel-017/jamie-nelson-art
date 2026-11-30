@@ -117,3 +117,10 @@ New startup evidence and remaining acceptance:
 - Merged master ac12fc9, combining GitHub dispatch stubs with the fake Responses provider and configured allowance in the browser harness.
 - Executed lint/typecheck, full tests (157 passed, two skipped), production build. Browser verification uses temporary official Node 24 because Canva rejects the session’s Node 26.
 - All 11 Chromium requirements browser tests passed under Node 24; hosted worker acceptance and provider invoice bounds remain unresolved.
+
+
+## Hosted MCP approval correction
+
+- Failed/missing/exhausted logs on abd15a7 show the bypass probe advances, then repeated `MCP tool call requires approval, but approval policy is never` for browser evaluation. CLI baseline times out before failure injection.
+- Acceptance explicitly approves only browser_evaluate and browser_navigate so calls reach the existing inspection wrapper. Evaluation must still be rejected by that wrapper; no rejection assertion was weakened.
+- Verified the per-tool approval setting against the pinned Codex rust-v0.169.0 config schema. Executed lint/typecheck, 157 tests (two skipped), workflow YAML parsing and whitespace checks. Linux execution still pending; no production runtime changes or paid calls.

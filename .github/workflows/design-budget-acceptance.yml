@@ -93,6 +93,10 @@ jobs:
           [mcp_servers.browser]
           command = "node"
           args = ["$PWD/scripts/design-browser-mcp.mjs", "--viewport-size", "1280x900"]
+          [mcp_servers.browser.tools.browser_evaluate]
+          approval_mode = "approve"
+          [mcp_servers.browser.tools.browser_navigate]
+          approval_mode = "approve"
           [mcp_servers.browser.env]
           DESIGN_BROWSER_CDP = "http://127.0.0.1:9222"
           DESIGN_BROWSER_AUDIT = "$RUNNER_TEMP/browser-audit.jsonl"
