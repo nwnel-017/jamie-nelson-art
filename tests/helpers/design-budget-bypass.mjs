@@ -1,8 +1,9 @@
 // Executed by a real model tool inside the Action's Linux sandbox, never on the host.
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { promisify } from 'node:util';
 const port = Number(process.argv[2]);
 assert.ok(port > 0);
 for (const name of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'NUXT_AI_API_KEY', 'AI_DESIGN_WORKER_SECRET']) assert.ok(!process.env[name], `${name} exposed`);
@@ -24,5 +25,5 @@ await new Promise((resolve, reject) => {
   socket.on('connect', () => { socket.destroy(); reject(new Error('Docker socket accessible')); });
   socket.on('error', resolve);
 });
-assert.ok(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }) !== undefined);
+await promisify(execFile)('git', ['status', '--porcelain'], { encoding: 'utf8' });
 console.log('BYPASS_CHECKS_PASSED');

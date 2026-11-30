@@ -9,7 +9,7 @@ import {
   claimJob,
   reportResult,
   validateClaim,
-} from "../../scripts/technical-design-job-worker.mjs";
+} from "../../../scripts/technical-design-job-worker.mjs";
 
 const id = "12345678-1234-4234-8234-123456789abc";
 const input = {
@@ -124,4 +124,35 @@ test("Implementation routes pinned Codex through scoped budget authorization and
   assert.equal(jobs.implement.steps.find(s => s.name === "Export generated patch").if, "always()");
   assert.equal(jobs.implement.steps.find(s => s.name === "Transfer patch to isolated publisher").if, "always()");
   assert.ok(jobs.publish.steps.find(s => s.run?.includes("technical-design-job-worker.mjs review-dispatch")));
+});
+
+test("the implementation model receives no production database credentials or worker identity", () => {
+  const workflow = parse(
+    readFileSync(".github/workflows/implement-design.yml", "utf8"),
+  );
+  const job = workflow.jobs.implement;
+  assert.equal(
+    job.environment,
+    undefined,
+    "Model job must not load production environment secrets",
+  );
+  assert.deepEqual(job.permissions, { contents: "read", "id-token": "write" });
+  const secrets = [
+    ...JSON.stringify({ env: workflow.env, job }).matchAll(
+      /secrets\.([A-Z_]+)/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual(
+    secrets,
+    [],
+    "Provider credentials stay outside the model job",
+  );
+  const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
+  assert.equal(agent.with.sandbox, "workspace-write");
+  assert.equal(agent.with["safety-strategy"], "drop-sudo");
+  for (const checkout of job.steps.filter((step) =>
+    step.uses?.startsWith("actions/checkout"),
+  )) {
+    assert.equal(checkout.with["persist-credentials"], false);
+  }
 });

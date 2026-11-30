@@ -93,3 +93,12 @@ New startup evidence and remaining acceptance:
 - Broader disposable Supabase integration: 26 passed, 16 failed on pre-existing duplicate `github_run_id=44` fixtures before the changed path; focused settlement passed independently. Old PostgREST port 55446 was unavailable.
 - Hosted Linux acceptance has not yet passed. Provider failure/disconnection invoice bounds remain unproven; PR stays draft and #42/#46 remain unaccepted.
 - Protocol references: https://developers.openai.com/api/reference/typescript/resources/responses and pinned Codex `rust-v0.169.0/codex-rs/protocol/src/models.rs` (function calls carry `namespace`).
+
+
+## CI correction after run 46465682226
+
+- Direct completed-job logs confirm drop, missing-usage, and exhaustion scenarios all time out while repeating the bypass probe. Node `spawnSync git` reports EPERM even though its result includes status 0 and Git output; the probe never emits its success marker.
+- Replaced only the probe's synchronous Git check with awaited async `execFile`. Repository access remains required; credential, network and Docker-socket assertions are unchanged. Actual Linux sandbox success remains pending CI.
+- Merged master’s test reorganization, retaining budget assertions in the moved suites and adjusting the credential-boundary test to expect scoped transport rather than a provider key in the model job.
+- Executed after merge: lint/typecheck, 154 tests, helper syntax check and whitespace validation. Production build result recorded below.
+- Production build passed. Provider invoice-bound P1 remains unresolved; PR stays draft pending hosted acceptance.
