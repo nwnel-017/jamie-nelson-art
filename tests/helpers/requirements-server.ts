@@ -8,14 +8,31 @@ import { getCanvaVerifiers } from "../../server/utils/agent/canva";
 
 export async function startRequirementsServer(output: string) {
   process.env.AI_DESIGN_BUDGET_USD = "6";
-  const transport = globalThis.fetch;
-  globalThis.fetch = (url, init) => String(url) === "https://api.openai.com/v1/responses"
-    ? fakeResponses() : transport(url, init);
+  setResponses([]);
+  const dispatches: Array<{ ref: string; inputs: Record<string, string> }> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === "https://api.openai.com/v1/responses") return fakeResponses();
+    if (url === "https://api.github.com/repos/test/portfolio/commits/master")
+      return Response.json({ sha: "a".repeat(40) });
+    if (
+      url ===
+      "https://api.github.com/repos/test/portfolio/actions/workflows/implement-design.yml/dispatches"
+    ) {
+      dispatches.push(JSON.parse(String(init?.body)));
+      return Response.json({ workflow_run_id: 123 });
+    }
+    if (new URL(url).hostname === "api.github.com")
+      throw new Error(`Unexpected GitHub request: ${url}`);
+    return originalFetch(input, init);
+  };
   Object.assign(globalThis, {
     defineEventHandler: h3.defineEventHandler,
     setHeader: h3.setHeader,
     getHeader: h3.getHeader,
     getQuery: h3.getQuery,
+    setResponseStatus: h3.setResponseStatus,
     useRuntimeConfig: () => ({
       canvaAppId: "requirements-e2e",
       canvaAllowedUserIds: owner,
@@ -25,6 +42,13 @@ export async function startRequirementsServer(output: string) {
       aiModel: "gpt-4.1-2025-04-14",
       aiApiKey: "fake-only",
       aiBaseUrl: "https://api.openai.com/v1",
+      planningGithubToken: "test-token",
+      planningRepository: "test/portfolio",
+      planningRepositoryId: "123",
+      planningWorkflowRef: "master",
+      planningSourceRef: "master",
+      planningBackendUrl: "https://portfolio.example",
+      planningCodexModel: "test-model",
     }),
   });
   const verifiers = getCanvaVerifiers("requirements-e2e");
@@ -43,6 +67,8 @@ export async function startRequirementsServer(output: string) {
     await import("../../server/api/agent/clarify-requirements/[id].post");
   const { default: upload } =
     await import("../../server/api/agent/images/[id].post");
+  const { default: execute } =
+    await import("../../server/api/agent/execute/[id].post");
   const router = h3
     .createRouter()
     .get(
@@ -54,7 +80,8 @@ export async function startRequirementsServer(output: string) {
     )
     .post("/api/agent/gather-requirements", gather)
     .post("/api/agent/clarify-requirements/:id", clarify)
-    .post("/api/agent/images/:id", upload);
+    .post("/api/agent/images/:id", upload)
+    .post("/api/agent/execute/:id", execute);
   for (const file of await readdir(output)) {
     if (!/\.(js|css)$/.test(file)) continue;
     router.get(
@@ -81,8 +108,9 @@ export async function startRequirementsServer(output: string) {
     url: `http://127.0.0.1:${address.port}`,
     client,
     setResponses,
+    dispatches,
     async close() {
-      globalThis.fetch = transport;
+      globalThis.fetch = originalFetch;
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

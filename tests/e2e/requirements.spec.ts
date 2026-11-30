@@ -12,24 +12,30 @@ import type {
 import type { RequirementsServer } from "../helpers/requirements-server";
 import { buildRequirementsHarness } from "../helpers/requirements-browser.mjs";
 
-const test = base.extend<{ app: RequirementsServer }>({
-  app: async ({ page }, use) => {
-    const output = await mkdtemp(join(tmpdir(), "requirements-browser-"));
-    let app: RequirementsServer | undefined;
-    try {
-      await buildRequirementsHarness(output);
-      const { startRequirementsServer } = (await import(
-        pathToFileURL(join(output, "server.mjs")).href
-      )) as typeof import("../helpers/requirements-server");
-      app = await startRequirementsServer(output);
-      await page.goto(app.url);
-      await use(app);
-    } finally {
+const test = base.extend<{ app: RequirementsServer }, { harness: string }>({
+  harness: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright requires destructured fixtures.
+    async ({}, use) => {
+      const output = await mkdtemp(join(tmpdir(), "requirements-browser-"));
       try {
-        await app?.close();
+        await buildRequirementsHarness(output);
+        await use(output);
       } finally {
         await rm(output, { recursive: true, force: true });
       }
+    },
+    { scope: "worker" },
+  ],
+  app: async ({ page, harness }, use) => {
+    const { startRequirementsServer } = (await import(
+      pathToFileURL(join(harness, "server.mjs")).href
+    )) as typeof import("../helpers/requirements-server");
+    const app = await startRequirementsServer(harness);
+    try {
+      await page.goto(app.url);
+      await use(app);
+    } finally {
+      await app.close();
     }
   },
 });
@@ -190,6 +196,60 @@ test("an initially ready analysis goes directly to review", async ({
   ).toHaveCount(0);
   expect(await history(app, request.id)).toMatchObject([
     { status: "completed", version: 1, answers: [], plan: ready.plan },
+  ]);
+});
+
+test("approving the reviewed plan queues its persisted draft for implementation", async ({
+  page,
+  app,
+}) => {
+  app.setResponses([initial, ready]);
+  const request = await submitDesign(page);
+  await answerQuestions(page, {
+    "Which page?": "/artworks/gallery",
+    "Which color?": "Blue",
+  });
+  expect((await submitAnswers(page, request.id)).status()).toBe(200);
+  await expectReview(page);
+  const result = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/agent/execute/${request.id}`),
+  );
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const response = await result;
+  expect(response.status()).toBe(202);
+  const approval = await response.json();
+  await expect(
+    page.getByText(/Your agent is working to update your site/),
+  ).toBeVisible();
+  const draft = await app.client
+    .from("design_analyses")
+    .select("id")
+    .eq("design_request_id", request.id)
+    .eq("version", 2)
+    .single();
+  expect(draft.error).toBeNull();
+  const jobs = await app.client
+    .from("technical_design_jobs")
+    .select("*")
+    .eq("design_request_id", request.id);
+  expect(jobs.error).toBeNull();
+  expect(jobs.data).toHaveLength(1);
+  expect(jobs.data![0]).toMatchObject({
+    id: approval.jobId,
+    design_analysis_id: draft.data!.id,
+    repository_sha: "a".repeat(40),
+    github_run_id: "123",
+    status: "queued",
+  });
+  expect(app.dispatches).toEqual([
+    {
+      ref: "master",
+      inputs: {
+        job_id: approval.jobId,
+        design_id: request.id,
+        base_branch: "master",
+      },
+    },
   ]);
 });
 
@@ -399,4 +459,81 @@ test("mixed questions keep each uploaded image associated with its answer", asyn
       },
     ],
   });
+});
+
+// These cases isolate browser presentation; service reservation behavior is covered by integration tests.
+for (const { code, message } of [
+  {
+    code: "STALE_DRAFT",
+    message: "This draft has changed. Refresh the analysis before answering.",
+  },
+  {
+    code: "ANALYSIS_IN_PROGRESS",
+    message: "Analysis is already running. Retry the same submission shortly.",
+  },
+  {
+    code: "SUBMISSION_CONFLICT",
+    message: "This submission ID was already used with different answers.",
+  },
+]) {
+  test(`clarification displays the API message for ${code} and keeps the answers`, async ({
+    page,
+    app,
+  }) => {
+    app.setResponses([initial]);
+    const request = await submitDesign(page);
+    await answerQuestions(page, {
+      "Which page?": "/artworks/gallery",
+      "Which color?": "Blue",
+    });
+    await page.route(
+      `**/api/agent/clarify-requirements/${request.id}`,
+      (route) =>
+        route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({ statusMessage: message, data: { code } }),
+        }),
+    );
+    expect((await submitAnswers(page, request.id)).status()).toBe(409);
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Which color?" }),
+    ).toHaveValue("Blue");
+    await expect(
+      page.getByRole("button", { name: "Approve", exact: true }),
+    ).toHaveCount(0);
+  });
+}
+
+test("repeated clarification exhausts the analysis budget and disables further submissions", async ({
+  page,
+  app,
+}) => {
+  app.setResponses([initial, followup, followup, followup]);
+  const request = await submitDesign(page);
+  await answerQuestions(page, {
+    "Which page?": "The gallery",
+    "Which color?": "Blue",
+  });
+  expect((await submitAnswers(page, request.id)).status()).toBe(200);
+  for (let round = 0; round < 2; round++) {
+    await answerQuestions(page, { "Which exact URL?": "Still deciding" });
+    expect((await submitAnswers(page, request.id)).status()).toBe(200);
+  }
+  await expect(
+    page.getByText(
+      "The analysis attempt limit has been reached. Your latest draft has been kept.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Submit", exact: true }),
+  ).toBeDisabled();
+  expect(await history(app, request.id)).toMatchObject([
+    { status: "completed", version: 1 },
+    { status: "completed", version: 2 },
+    { status: "completed", version: 3 },
+    { status: "completed", version: 4 },
+  ]);
 });

@@ -109,3 +109,11 @@ New startup evidence and remaining acceptance:
 - Merged master 410f94e and resolved its verification-test move. Retained scoped-budget authorization, isolation configuration and failed-completion status assertions in the new suites. Updated publication fixtures to supply their successful readiness result.
 - Executed lint/typecheck and full tests: 157 passed, two skipped. Vercel deployment checks are green, but do not establish hosted budget acceptance; the PR remains draft.
 - Production build passed after the merge.
+
+
+## RLS import correction and master browser-test merge
+
+- The RLS job on abd15a7 failed two implementation tests because their dynamic budget-service import still used the old test-directory depth. Corrected the import; all nine implementation database integration tests passed on disposable Supabase.
+- Merged master ac12fc9, combining GitHub dispatch stubs with the fake Responses provider and configured allowance in the browser harness.
+- Executed lint/typecheck, full tests (157 passed, two skipped), production build. Browser verification uses temporary official Node 24 because Canva rejects the session’s Node 26.
+- All 11 Chromium requirements browser tests passed under Node 24; hosted worker acceptance and provider invoice bounds remain unresolved.
