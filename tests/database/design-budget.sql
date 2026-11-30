@@ -22,6 +22,12 @@ begin
   assert (result->>'max_output_tokens')::int = 349, result::text;
   result := public.design_budget_action('00000000-0000-4000-8000-000000000043', 'budget-test', 'settle', '{"request_id":"first","input_tokens":1000,"cached_tokens":500,"output_tokens":100}');
   assert result->>'state' = 'stale';
+  result := public.design_budget_action('00000000-0000-4000-8000-000000000043', 'budget-test', 'uncertain', '{"request_id":"first"}');
+  assert result->>'state' = 'stale';
+  result := public.design_budget_action('00000000-0000-4000-8000-000000000043', 'budget-test', 'inspect');
+  assert result->>'status' = 'running';
+  assert (result->>'spent_nano')::bigint = 2050000;
+  assert result->'reservation'->>'request_id' = 'second';
   result := public.design_budget_action('00000000-0000-4000-8000-000000000043', 'budget-test', 'uncertain', '{"request_id":"second"}');
   assert result->>'state' = 'stopped';
   result := public.design_budget_action('00000000-0000-4000-8000-000000000043', 'budget-test', 'inspect');

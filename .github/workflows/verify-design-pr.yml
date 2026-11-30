@@ -216,7 +216,7 @@ jobs:
           prompt-file: ${{ runner.temp }}/implementation-review-prompt.txt
           output-schema-file: ${{ github.workspace }}/control/.github/codex/implementation-review.schema.json
           output-file: ${{ runner.temp }}/implementation-review.json
-          codex-args: '["--ephemeral", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
       - name: Check authoritative review usage
         if: always() && steps.budget.outcome == 'success'
         env:
@@ -333,7 +333,7 @@ jobs:
           safety-strategy: drop-sudo
           model: ${{ steps.budget.outputs.model }}
           prompt-file: ${{ runner.temp }}/design-repair/prompt.txt
-          codex-args: '["--ephemeral", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false", "-c", "agents.enabled=false", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
       - name: Check authoritative repair usage
         if: always() && steps.budget.outcome == 'success'
         env:

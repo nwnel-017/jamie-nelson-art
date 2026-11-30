@@ -1,0 +1,67 @@
+name: Design budget worker acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/design-budget-acceptance.yml'
+      - '.github/workflows/implement-design.yml'
+      - '.github/workflows/verify-design-pr.yml'
+      - 'tests/helpers/design-budget-*.mjs'
+      - 'scripts/prepare-design-*.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        sandbox: [workspace-write, read-only]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Start controlled provider
+        id: provider
+        run: |
+          mkdir -p "$RUNNER_TEMP/budget-home"
+          cat > "$RUNNER_TEMP/budget-home/config.toml" <<'CONFIG'
+          approval_policy = "never"
+          web_search = "disabled"
+          project_doc_max_bytes = 0
+          [features]
+          multi_agent = false
+          multi_agent_v2 = false
+          [agents]
+          enabled = false
+          CONFIG
+          node tests/helpers/design-budget-boundary.mjs "$RUNNER_TEMP" > "$RUNNER_TEMP/provider.log" 2>&1 &
+          for i in {1..50}; do [[ -s "$RUNNER_TEMP/endpoint" ]] && break; sleep 0.1; done
+          echo "url=$(cat "$RUNNER_TEMP/endpoint")" >> "$GITHUB_OUTPUT"
+      - name: Exercise real tool execution under production Action controls
+        uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675
+        with:
+          openai-api-key: fake-scoped-budget-token
+          responses-api-endpoint: ${{ steps.provider.outputs.url }}/responses
+          codex-version: '0.169.0'
+          codex-home: ${{ runner.temp }}/budget-home
+          sandbox: ${{ matrix.sandbox }}
+          safety-strategy: drop-sudo
+          model: gpt-5.4
+          prompt: Follow the controlled tool response.
+          codex-args: '["--ephemeral", "--color", "never"]'
+      - name: Require executable bypass evidence
+        run: curl --fail --max-time 10 "$(cat "$RUNNER_TEMP/endpoint")/assert" | tee "$RUNNER_TEMP/boundary-result.json"
+      - name: Retain actual worker evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: budget-boundary-${{ matrix.sandbox }}
+          path: |
+            ${{ runner.temp }}/provider.log
+            ${{ runner.temp }}/boundary-result.json
+          if-no-files-found: error

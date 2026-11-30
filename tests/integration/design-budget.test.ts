@@ -543,7 +543,7 @@ it.each(["short", "long"])("Implementation %s context settles on the original an
   } finally { await db.from("design_requests").delete().eq("id", id); }
 });
 
-it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "drop", "state", "overlap"] : ["http", "missing", "state", "overlap"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
+it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "missing", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
   const { authorizeWorker, workerBudget } = await import("../../server/services/design-worker-budget.service");
   const { finishTechnicalDesignJob } = await import("../../server/services/technical-design-jobs.service");
   vi.stubEnv("AI_DESIGN_BUDGET_USD", "6");
@@ -587,7 +587,7 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "dr
     server = createServer(toNodeListener(app)); server.listen(0, "127.0.0.1"); await once(server, "listening");
     const address = server.address() as { port: number };
     const send = (jobId = job!.id, body = { model: "gpt-5.4", input: [], stream: true }) => transport(`http://127.0.0.1:${address.port}/jobs/${jobId}/responses`, {
-      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(mode === "state" ? { ...body, input: [{ type: "item_reference", id: "unresolved" }] } : body),
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(mode === "state" ? { ...body, input: [{ type: "item_reference", id: "unresolved" }] } : mode === "hosted-tool" ? { ...body, tools: [{ type: "web_search" }, { type: "image_generation" }, { type: "mcp", server_url: "https://controlled.invalid" }] } : mode === "forged-update" ? { ...body, update_id: randomUUID(), stage: "analysis" } : mode === "alternate-provider" ? { ...body, model: "foreign-model", base_url: "https://controlled.invalid" } : body),
     });
     expect((await send(randomUUID())).status).toBe(401);
     if (mode === "overlap") {
@@ -603,13 +603,13 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "dr
       const { runBudgetCli } = await import("../helpers/design-budget-cli.mjs");
       const result = await runBudgetCli(`http://127.0.0.1:${address.port}/jobs/${job.id}/responses`, token, mode === "compact");
       if (mode !== "drop") expect(result.code, result.stderr).toBe(0);
-    } else expect((await send()).status).toBe(["missing", "state"].includes(mode) ? 422 : 200);
-    if (["missing", "drop", "state"].includes(mode)) {
+    } else expect((await send()).status).toBe(["missing", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 422 : 200);
+    if (["missing", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
       const attempted = await db.rpc("finish_technical_design_job", { p_job_id: job.id, p_run_id: run.runId, p_run_attempt: 1 });
       expect(attempted.data).toBe(false);
       await expect(finishTechnicalDesignJob(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
-      expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({ status: "stopped", reservation: mode === "state" ? null : { stage: "implementation" } });
-      expect(calls).toBe(mode === "state" ? 0 : 1);
+      expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({ status: "stopped", reservation: ["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? null : { stage: "implementation" } });
+      expect(calls).toBe(["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 0 : 1);
     } else {
       expect(calls).toBeGreaterThanOrEqual(["http", "overlap"].includes(mode) ? 1 : 2);
       if (mode === "compact") expect(kinds).toContain("compaction");
@@ -751,6 +751,38 @@ it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'reru
     await expect(authorizeVerification(db, job.id, { ...scope, runId: '47', stage: 'repair' })).rejects.toMatchObject({ code: 'BUDGET_STOP' });
   } finally {
     server?.closeAllConnections(); if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await db.from('design_requests').delete().eq('id', id);
+  }
+});
+
+it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a new process and stages', async mode => {
+  const { fork } = await import('node:child_process');
+  const db = client(); const id = await update(db);
+  let forwarded!: () => void;
+  const sent = new Promise<void>(resolve => { forwarded = resolve; });
+  let calls = 0;
+  const upstream = createServer((_req, res) => { calls++; forwarded(); res.end('{}'); });
+  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
+  const url = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+  const child = fork('tests/helpers/design-budget-crash.ts', [process.env.BUDGET_POSTGREST_URL!, id, mode, url], {
+    execArgv: ['--import', 'tsx'], env: { PATH: process.env.PATH, AI_DESIGN_BUDGET_USD: '6' }, silent: true,
+  });
+  let errors = ''; child.stderr?.on('data', chunk => { errors += chunk; });
+  try {
+    await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error(errors); })]);
+    if (mode === 'forwarded') await sent;
+    const killed = once(child, 'exit'); child.kill('SIGKILL'); await killed;
+    expect(calls).toBe(mode === 'forwarded' ? 1 : 0);
+    const held = await budgetAction(client(), id, 'budget-owner', 'inspect');
+    expect(held).toMatchObject({ spent_nano: 0, reservation: { stage: 'analysis', amount_nano: 2160688000 } });
+    vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+    const fake = vi.fn(async () => provider());
+    await expect(createBudgetModel(config, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
+    expect(fake).not.toHaveBeenCalled();
+    expect(await budgetAction(client(), id, 'budget-owner', 'settle', { request_id: 'foreign', input_tokens: 1, cached_tokens: 0, output_tokens: 1 })).toMatchObject({ state: 'stale' });
+    expect((await budgetAction(client(), id, 'budget-owner', 'inspect')).reservation).toEqual(held.reservation);
+  } finally {
+    child.kill('SIGKILL'); upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));
     await db.from('design_requests').delete().eq('id', id);
   }
 });

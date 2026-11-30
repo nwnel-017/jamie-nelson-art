@@ -136,6 +136,9 @@ test('preparation separates trusted instructions from review and repair data', t
   assert.match(review, /developer_instructions = "You are reviewing/);
   assert.equal(review.includes('Updated'), false);
   assert.match(review, /mcp_servers.playwright/);
+  assert.match(review, /web_search = "disabled"/);
+  assert.match(review, /multi_agent = false/);
+  assert.match(review, /enabled = false/);
   assert.match(review, /DESIGN_BROWSER_CDP/);
   assert.match(review, /DESIGN_BROWSER_ASSETS = .*review-assets.json/);
   assert.equal(review.includes("--allowed-origins"), false);
@@ -248,7 +251,7 @@ test('review and repair use scoped budget transport and retain stopped repair wo
     assert.equal(action.with['codex-version'], '0.169.0');
     assert.equal(action.with['openai-api-key'], '${{ steps.budget.outputs.token }}');
     assert.match(action.with['responses-api-endpoint'], /verification-responses$/);
-    assert.match(action.with['codex-args'], /features.multi_agent=false/);
+    assert.doesNotMatch(action.with['codex-args'], /features\.|agents\./);
     assert.ok(jobs[stage].steps.some(step => step.run?.includes('verification-complete')));
   }
   assert.equal(jobs.repair.steps.find(step => step.id === 'patch').if, 'always()');

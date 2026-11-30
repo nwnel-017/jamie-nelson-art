@@ -41,6 +41,10 @@ test('execution consumes approved requirements and answers instead of technical 
   await prepareImage(directory, context, async () => new Response(png));
   const run = () => spawnSync(process.execPath, ['scripts/prepare-design-execution.mjs'], { encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: temp, GITHUB_WORKSPACE: temp, DESIGN_ID: id, TECHNICAL_EXECUTION_PROMPT_FILE: 'server/utils/agent/prompts/execute-technical-instructions.ts' } });
   assert.equal(run().status, 0);
+  const config = await readFile(join(directory, 'executor-home/config.toml'), 'utf8');
+  assert.match(config, /web_search = "disabled"/);
+  assert.match(config, /multi_agent = false/);
+  assert.match(config, /enabled = false/);
   const prompt = await readFile(join(directory, 'execution-prompt.txt'), 'utf8');
   assert.match(prompt, /Make gallery blue/);
   assert.ok(prompt.includes('https://storage.example/design_images/logo.png'));
