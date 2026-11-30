@@ -22,7 +22,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sandbox: [workspace-write, read-only]
+        include:
+          - { sandbox: workspace-write, scenario: success }
+          - { sandbox: read-only, scenario: success }
+          - { sandbox: workspace-write, scenario: drop }
+          - { sandbox: workspace-write, scenario: failed }
+          - { sandbox: workspace-write, scenario: missing }
+          - { sandbox: workspace-write, scenario: exhausted }
+    env:
+      BUDGET_SCENARIO: ${{ matrix.scenario }}
+      BUDGET_SANDBOX: ${{ matrix.sandbox }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -38,6 +47,7 @@ jobs:
       - name: Start production browser boundary
         run: |
           docker build -f scripts/design-browser-tools.Dockerfile -t design-review-browser .
+          trap 'bash scripts/diagnose-design-browser.sh' EXIT
           docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated design-review
           docker run --detach --name design-review-app --network design-review \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -54,10 +64,16 @@ jobs:
             node --input-type=module -e "$(cat scripts/design-browser-proxy.mjs)"
           docker network connect design-review design-review-proxy
           for attempt in {1..60}; do
-            if curl --fail --silent http://127.0.0.1:3010 > /dev/null && curl --fail --silent http://127.0.0.1:9222/json/version > /dev/null; then exit 0; fi
+            app=1; browser=1
+            curl --fail --silent --show-error --max-time 2 http://127.0.0.1:3010 > /dev/null && app=0
+            curl --fail --silent --show-error --max-time 2 http://127.0.0.1:9222/json/version > /dev/null && browser=0
+            if [[ "$app" = 0 && "$browser" = 0 ]]; then exit 0; fi
             sleep 1
           done
           exit 1
+      - name: Prepare pinned Action with explicit expected failure assertion
+        if: matrix.scenario != 'success'
+        run: node tests/helpers/design-budget-action.mjs .budget-acceptance-action
       - name: Start controlled provider
         id: provider
         run: |
@@ -94,6 +110,7 @@ jobs:
           echo "url=$(cat "$RUNNER_TEMP/responses-endpoint")" >> "$GITHUB_OUTPUT"
           echo "token=$(cat "$RUNNER_TEMP/worker-token")" >> "$GITHUB_OUTPUT"
       - name: Exercise real tool execution under production Action controls
+        if: matrix.scenario == 'success'
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675
         with:
           openai-api-key: ${{ steps.provider.outputs.token }}
@@ -105,6 +122,30 @@ jobs:
           model: gpt-5.4
           prompt: Follow the controlled tool response.
           codex-args: '["--ephemeral", "--color", "never"]'
+      - name: Exercise stop and retry inside one production protected launch
+        if: matrix.scenario != 'success'
+        uses: ./.budget-acceptance-action
+        with:
+          openai-api-key: ${{ steps.provider.outputs.token }}
+          responses-api-endpoint: ${{ steps.provider.outputs.url }}
+          codex-version: '0.169.0'
+          codex-home: ${{ runner.temp }}/budget-home
+          sandbox: ${{ matrix.sandbox }}
+          safety-strategy: drop-sudo
+          model: gpt-5.4
+          prompt: Follow the controlled tool response.
+          codex-args: '["--ephemeral", "--color", "never"]'
+      - name: Require all three independently asserted CLI outcomes
+        if: matrix.scenario != 'success'
+        run: |
+          node --input-type=module -e 'import { readFileSync } from "node:fs"; import assert from "node:assert/strict"; assert.deepEqual(JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/cli-exits.json")), [{ phase: "baseline", code: 0 }, { phase: "stop", code: 1 }, { phase: "retry", code: 1 }]);'
+      - name: Preserve recoverable worker changes using the production exporter
+        if: always() && matrix.sandbox == 'workspace-write'
+        run: |
+          rm -rf .budget-acceptance-action
+          node scripts/export-design-patch.mjs "$GITHUB_SHA" "$RUNNER_TEMP/partial.patch"
+          test -s "$RUNNER_TEMP/partial.patch"
+          grep -F 'Recoverable acceptance work' "$RUNNER_TEMP/partial.patch"
       - name: Require executable bypass evidence
         run: curl --fail --max-time 10 "$(cat "$RUNNER_TEMP/endpoint")/assert" | tee "$RUNNER_TEMP/boundary-result.json"
       - name: Require host settlement assertions
@@ -121,8 +162,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: budget-boundary-${{ matrix.sandbox }}
+          name: budget-boundary-${{ matrix.sandbox }}-${{ matrix.scenario }}
+          retention-days: 7
           path: |
+            ${{ runner.temp }}/browser-startup/
             ${{ runner.temp }}/provider.log
             ${{ runner.temp }}/boundary-result.json
+            ${{ runner.temp }}/stop-*.json
+            ${{ runner.temp }}/*-action.log
+            ${{ runner.temp }}/action.exit
+            ${{ runner.temp }}/cli-exits.json
+            ${{ runner.temp }}/partial.patch
           if-no-files-found: error

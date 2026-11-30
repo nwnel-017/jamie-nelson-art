@@ -52,3 +52,27 @@ Database safety: inspected existing local Postgres 15 and restored Supabase 17. 
 - Ubuntu 24.04 should remove the known D-Bus startup failure. The expanded Action/browser/SQL acceptance is **unrun on GitHub**, not a claimed pass. Root must merge/push and inspect both matrix jobs and artifacts. Live OIDC issuance remains separate from the scoped host smoke.
 - Combined actual-boundary stream-retry/exhaustion scenarios are still covered locally through the real CLI/proxy and SQL, not yet by this Linux Action fixture. Full acceptance remains open, alongside the provider invoice bound.
 - No independent review of these fixes has run; root will recheck. Prior reports were two independent GPT 6.1 Sol reviews, one round each.
+
+## Spec recheck round 2: worker stop coverage
+
+- Implementer: GPT 6.1 Sol; base `f38acfc7da17d8cd4df0ab8fa2070c52e119ccdc`; branch `t3/acceptance-retry-budget-usage`. No independent review of this slice yet.
+- Acceptance keeps both successful sandbox jobs, and adds workspace-write dropped-stream, HTTP 503, missing-usage and exhausted-allowance jobs. Every stop job first requires the inherited analysis/clarification, shell bypass, denied browser evaluation, permitted browser navigation and forced compaction sequence.
+- The stop jobs fetch the exact pinned production composite Action and bundle. The only execution changes are selecting a CLI repeater and explicitly asserting the expected Action exit. The repeater invokes the real pinned CLI three times inside **one** production drop-sudo launch: baseline exits 0, stop exits 1, subsequent retry exits 1. The Action explicitly forbids a second drop-sudo launch after removing sudo. All original proxy, credentials, namespace, capability and sandbox controls remain. The independent `cli-exits.json` assertion prevents an early repeater assertion failure from masquerading as an expected Action failure. No `continue-on-error`.
+- The same real worker endpoint/service/SQL row handles every request. Host evidence requires exactly one additional provider call after the baseline, unchanged held funds and settled totals for uncertain usage, or a settled full-context charge followed by insufficient funds. Subsequent CLI traffic must reach the worker gate without another provider call. Completion, reauthorization, SQL completion and later-stage dispatch must fail. The trusted production exporter retains the actual tool-written partial file in a patch. No invoice guarantee is inferred.
+- Artifacts retain the stop checkpoint, final balances/counters, CLI exits, patch and host log for seven days. Fake provider credentials only; no paid calls or shared/production database writes.
+
+Executed locally:
+
+- `npm run check`: passed; root ESLint and Nuxt typecheck.
+- `npm test`: 130 passed. Initial sandboxed run hit loopback `listen EPERM`; rerun with local network access passed.
+- `npm run build`: passed, with existing missing Supabase configuration/build warnings.
+- Full fake integration suite on inspected disposable `budget-review` Supabase at loopback port 55321: 58 passed, including CLI/proxy 0.169.0 and retry/compaction tests. Log `/tmp/budget-boundary-integration.log`.
+- All five new host scenarios smoke-tested with deterministic HTTP input: `/tmp/budget-boundary-smoke-{success,drop,failed,missing,exhausted}.log`. These inject tool-result text and **are host/service/SQL fixture smoke only**, not actual Action/browser/compaction evidence. The new driver fails against the original success-only host (200 instead of expected 422), log `/tmp/budget-boundary-red.log`.
+- Downloaded pinned Action preparation and bundle command loading passed. Workflow YAML parsing, shell syntax and `git diff --check` passed.
+
+New startup evidence and remaining acceptance:
+
+- Supplied actual Linux run `46413076350` failed both sandbox jobs at browser readiness, before provider/Action startup. The extracted log `/tmp/design-budget-worker-f38-failure.log` contains no container diagnostics. It does not exercise the previous Ubuntu D-Bus correction.
+- Reproduced the app/browser/proxy locally in uniquely named disposable containers with the same read-only filesystems, dropped capabilities, no-new-privileges, PID/tmpfs limits and isolated internal network. App 3010 and Chromium loopback 9222 through internal 9223 to proxy 9222 both returned 200; evidence `/tmp/budget-browser-local-evidence/`. Existing local ARM browser image was used with the current startup script mounted read-only. Exact amd64 image rebuild could not fetch base-image metadata (registry timeout; `/tmp/budget-browser-build.log`). **CI startup cause is not reproduced or fixed.** No speculative network/security relaxation was made.
+- Both acceptance and production review now independently probe app/debugger readiness with bounded requests. An EXIT trap captures all three containers' inspect/logs, network inspection, external curl diagnostics, internal loopback/debugger-forwarder probes and proxy DNS/HTTP probes before drop-sudo removes Docker access. Artifacts are retained even if startup prevents creation of `provider.log`.
+- Root must run actual Linux CI, inspect startup diagnostics if readiness fails, and then verify all six matrix jobs and their host/CLI/partial-work evidence. Actual combined stop/browser/Action execution remains pending. Live OIDC issuance is separate from this scoped-token fixture. Provider failure/disconnection invoice bounds remain the external unresolved P1; #42/#46 remain unaccepted.
