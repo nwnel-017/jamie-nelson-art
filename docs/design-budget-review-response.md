@@ -102,3 +102,10 @@ New startup evidence and remaining acceptance:
 - Merged master’s test reorganization, retaining budget assertions in the moved suites and adjusting the credential-boundary test to expect scoped transport rather than a provider key in the model job.
 - Executed after merge: lint/typecheck, 154 tests, helper syntax check and whitespace validation. Production build result recorded below.
 - Production build passed. Provider invoice-bound P1 remains unresolved; PR stays draft pending hosted acceptance.
+
+
+## Master verification-test reorganization
+
+- Merged master 410f94e and resolved its verification-test move. Retained scoped-budget authorization, isolation configuration and failed-completion status assertions in the new suites. Updated publication fixtures to supply their successful readiness result.
+- Executed lint/typecheck and full tests: 157 passed, two skipped. Vercel deployment checks are green, but do not establish hosted budget acceptance; the PR remains draft.
+- Production build passed after the merge.
