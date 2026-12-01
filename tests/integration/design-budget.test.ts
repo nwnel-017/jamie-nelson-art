@@ -521,7 +521,7 @@ it.each(["short", "long"])("Implementation %s context settles on the original an
   const db = client();
   const id = await update(db);
   try {
-    await createBudgetModel(chatConfig, db, id, "budget-owner", "analysis", async () => provider()).generate(input);
+    await createVerificationModel(chatConfig, db, id, "budget-owner", "analysis", async () => provider()).generate(input);
     await implementationJob(db, id);
     const inference: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body));
