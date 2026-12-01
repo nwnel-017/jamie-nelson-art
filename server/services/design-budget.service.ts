@@ -1,10 +1,7 @@
-import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
-import type { AiModel } from "@server/utils/agent/ai-model";
-import { createVerificationModel, type VerificationModelConfig } from "@server/utils/agent/model-factory";
-import { chatCompletionOutputLimit } from "@server/utils/agent/chat-completion-limit";
+import type { VerificationModelConfig } from "@server/utils/agent/model-factory";
 import { HandoffError } from "@server/utils/agent/errors";
 
 export const budgetStopMessage =
@@ -51,119 +48,6 @@ export function allowance() {
   const [whole, fraction = ""] = value.split(".");
   const units = Number(whole) * 1e9 + Number(fraction.padEnd(9, "0"));
   return Number.isSafeInteger(units) && units > 0 ? units : 0;
-}
-
-const requirementsModel = "gpt-4.1-2025-04-14";
-const openAiBaseUrl = "https://api.openai.com/v1";
-
-const tokenCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const chatUsage = z.object({
-  id: z.string().trim().min(1),
-  model: z.literal(requirementsModel),
-  service_tier: z.literal("default"),
-  usage: z.object({
-    prompt_tokens: tokenCount,
-    completion_tokens: tokenCount,
-    total_tokens: tokenCount,
-    prompt_tokens_details: z.object({ cached_tokens: tokenCount.optional() }).optional(),
-  }),
-});
-
-type ModelUsage = { input_tokens: number; output_tokens: number; cached_tokens: number };
-
-export function createBudgetModel(
-  config: VerificationModelConfig,
-  client: SupabaseClient<Database>,
-  id: string,
-  owner: string,
-  stage: "analysis" | "clarification",
-  request: typeof fetch = fetch,
-): AiModel {
-  const isTest = config.aiProvider === "test";
-  return {
-    async generate(input) {
-      const limit = allowance();
-      const imageCount = (input.images?.length ?? 0) + Number(!!input.image);
-      const supported = isTest || (
-        config.aiProvider === "chat-completions" &&
-        config.aiModel === requirementsModel &&
-        config.aiBaseUrl.replace(/\/$/, "") === openAiBaseUrl &&
-        !!config.aiApiKey.trim()
-      );
-      if (!limit || !supported || imageCount > 1500) {
-        await budgetAction(client, id, owner, "stop", {
-          reason: !limit ? "invalid_configuration" : "unsupported_provider",
-        });
-        throw budgetStop();
-      }
-
-      const requestId = randomUUID();
-      const admitted = await budgetAction(client, id, owner, "reserve", {
-        allowance: limit,
-        image_count: imageCount,
-        request_id: requestId,
-        stage,
-        model: requirementsModel,
-        max_output_tokens: chatCompletionOutputLimit,
-        require_full_output: true,
-      });
-      if (admitted.state !== "reserved") throw budgetStop();
-
-      async function settle(usage: ModelUsage) {
-        let settled;
-        try {
-          settled = await budgetAction(client, id, owner, "settle", { request_id: requestId, ...usage });
-        } catch {
-          return uncertain();
-        }
-        if (settled.state !== "settled") throw budgetStop();
-      }
-
-      async function uncertain(): Promise<never> {
-        await budgetAction(client, id, owner, "uncertain", { request_id: requestId });
-        throw budgetStop();
-      }
-
-      if (admitted.max_output_tokens !== chatCompletionOutputLimit) return uncertain();
-
-      if (isTest) {
-        const result = await createVerificationModel(config).generate(input).catch(uncertain);
-        await settle({ input_tokens: 5000, output_tokens: 100, cached_tokens: 0 });
-        return result;
-      }
-
-      const model = createVerificationModel(config, async (url, init) => {
-        let body: unknown;
-        let usage: ModelUsage;
-        try {
-          const headers = new Headers(init?.headers);
-          headers.set("X-Client-Request-Id", requestId);
-          const response = await request(url, {
-            ...init,
-            headers,
-            body: JSON.stringify({ ...JSON.parse(String(init?.body)), service_tier: "default" }),
-          });
-          if (!response.ok) return uncertain();
-          body = await response.json();
-          const parsed = chatUsage.parse(body).usage;
-          const cached = parsed.prompt_tokens_details?.cached_tokens ?? 0;
-          if (parsed.total_tokens !== parsed.prompt_tokens + parsed.completion_tokens || cached > parsed.prompt_tokens) {
-            return uncertain();
-          }
-          usage = {
-            input_tokens: parsed.prompt_tokens,
-            output_tokens: parsed.completion_tokens,
-            cached_tokens: cached,
-          };
-        } catch {
-          return uncertain();
-        }
-        await settle(usage);
-        return Response.json(body);
-      });
-      return model.generate(input);
-    },
-  };
 }
 
 function localTool(tool: unknown): boolean {

@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { createBudgetModel } from '../../server/services/design-budget.service';
+import { createVerificationModel } from "../../server/utils/agent/model-factory";
 
 const [url, id, mode, upstream] = process.argv.slice(2) as [string, string, string, string];
 if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Disposable local DB required');
@@ -9,7 +9,7 @@ const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY ?? 'fake', { 
   headers.delete('authorization');
   return fetch(String(target).replace('/rest/v1/', '/'), { ...init, headers });
 } } });
-await createBudgetModel({ aiProvider: 'chat-completions', aiModel: 'gpt-4.1-2025-04-14', aiBaseUrl: 'https://api.openai.com/v1', aiApiKey: 'fake' }, db, id, 'budget-owner', 'analysis', async () => {
+await createVerificationModel({ aiProvider: 'chat-completions', aiModel: 'gpt-4.1-2025-04-14', aiBaseUrl: 'https://api.openai.com/v1', aiApiKey: 'fake' }, db, id, 'budget-owner', 'analysis', async () => {
   process.send?.('reserved');
   if (mode === 'forwarded') await fetch(upstream, { method: 'POST' });
   return new Promise<Response>(() => {});
