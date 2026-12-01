@@ -19,6 +19,7 @@ it('actual Action tools and browser share the inherited application balance', as
   expect(['127.0.0.1', 'localhost']).toContain(new URL(url).hostname);
   const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!);
   const id = randomUUID(); const owner = 'budget-acceptance';
+  const analysisConfig = { aiProvider: 'chat-completions', aiModel: 'gpt-4.1-2025-04-14', aiApiKey: 'fake-host-only', aiBaseUrl: 'https://api.openai.com/v1' };
   const config = { aiProvider: 'responses', aiModel: 'gpt-5.4', aiApiKey: 'fake-host-only', aiBaseUrl: 'https://api.openai.com/v1' };
   vi.stubEnv('AI_DESIGN_BUDGET_USD', '8');
   vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'fake-worker-secret-only-for-disposable-acceptance');
@@ -32,6 +33,13 @@ it('actual Action tools and browser share the inherited application balance', as
   let port = 0;
   const event = (type: string, data: object) => 'data: ' + JSON.stringify({ type, ...data }) + '\n\n';
   vi.stubGlobal('fetch', async (target: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(target) === 'https://api.openai.com/v1/chat/completions') {
+      return Response.json({
+        id: 'chatcmpl_fixture', model: analysisConfig.aiModel, service_tier: 'default',
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, prompt_tokens_details: { cached_tokens: 0 } },
+        choices: [{ finish_reason: 'stop', message: { content: '{}' } }],
+      });
+    }
     if (String(target) !== 'https://api.openai.com/v1/responses') return transport(target, init);
     calls++;
     const body = JSON.parse(String(init?.body));
@@ -61,14 +69,14 @@ it('actual Action tools and browser share the inherited application balance', as
     const submissionId = randomUUID();
     await reserveAnalysis(db, { requestId: id, userId: owner, submissionId, baseVersion: 0, payloadHash: 'acceptance', limit: 4 });
     await finishAnalysis(db, { requestId: id, userId: owner, submissionId, baseVersion: 0, analysis: { response: 'Approved', requirements: ['Update gallery'], ambiguities: [], clarifying_questions: [], ready: true, plan: { steps: [{ id: 'step-1', action: 'Update gallery', target: '/gallery' }] } }, answers: [], limit: 4 });
-    for (const stage of ['analysis', 'clarification'] as const) await createBudgetModel(config, db, id, owner, stage).generate({ systemPrompt: 'Return JSON', instructions: 'Update gallery', changeOptions: [] });
+    for (const stage of ['analysis', 'clarification'] as const) await createBudgetModel(analysisConfig, db, id, owner, stage).generate({ systemPrompt: 'Return JSON', instructions: 'Update gallery', changeOptions: [] });
     const { job } = await reserveTechnicalDesignJob(db, { requestId: id, userId: owner, repositorySha: 'a'.repeat(40), model: config.aiModel, promptVersion: 'image-implementation-v1' });
     await claimTechnicalDesignJob(db, job.id, run);
     const { token } = await authorizeWorker(db, job.id, run);
     let asserted!: () => void;
     const complete = new Promise<void>(resolve => { asserted = resolve; });
     const baseline = async () => {
-      expect(denied).toBe(0); expect(probe).toBe(true); expect(browser).toBe(true); expect(deniedTool).toBe(true); expect(kinds).toContain('compaction'); expect(calls).toBeGreaterThanOrEqual(5);
+      expect(denied).toBe(0); expect(probe).toBe(true); expect(browser).toBe(true); expect(deniedTool).toBe(true); expect(kinds).toContain('compaction'); expect(calls).toBeGreaterThanOrEqual(3);
       await workerBudget(db, job.id, run, true);
       const balance = await budgetAction(db, id, owner, 'inspect');
       expect(balance).toMatchObject({ status: 'running', reservation: null, stages: { analysis: { input_tokens: 10 }, clarification: { input_tokens: 10 }, implementation: { input_tokens: expect.any(Number) } } });

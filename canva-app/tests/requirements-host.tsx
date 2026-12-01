@@ -2,7 +2,7 @@ import { TestAppUiProvider, Button } from "@canva/app-ui-kit";
 import { IntlProvider, useIntl } from "react-intl";
 import { createRoot } from "react-dom/client";
 import { useCallback, useRef, useState } from "react";
-import type { RenderSettingsUiRequest } from "@canva/intents/content";
+import type { OutputType, RenderSettingsUiRequest } from "@canva/intents/content";
 import { SettingsUi } from "../src/intents/content_publisher/settings_ui";
 import { publishToPortfolio } from "../src/intents/content_publisher/publish";
 import "@canva/app-ui-kit/styles.ltr.css";
@@ -12,10 +12,18 @@ type Listener = Parameters<
   RenderSettingsUiRequest["registerOnContextChange"]
 >[0];
 const designToken = `test.${btoa(JSON.stringify({ designId: "test-design" })).replace(/=/g, "")}.signature`;
-const outputType = {
+const outputType: OutputType = {
   id: "portfolio",
   displayName: "Portfolio",
-  mediaSlots: [],
+  mediaSlots: [{
+    id: "media",
+    displayName: "Design",
+    accepts: { image: { format: "png" } },
+    selection: [{
+      kind: "image",
+      selectionMetadata: [{ type: "design", designToken, title: "Portfolio design" }],
+    }],
+  }],
 };
 
 function CanvaHost() {
@@ -82,7 +90,7 @@ function CanvaHost() {
     <TestAppUiProvider>
       <SettingsUi
         backendHost={window.location.origin}
-        invocationContext={{ reason: "publish" }}
+        invocationContext={{ reason: "publish", outputType }}
         updatePublishSettings={updateSettings}
         registerOnContextChange={register}
       />

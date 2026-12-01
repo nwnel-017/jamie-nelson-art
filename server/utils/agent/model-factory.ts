@@ -12,6 +12,7 @@ export interface VerificationModelConfig {
 
 export function createVerificationModel(
   config: VerificationModelConfig,
+  request?: typeof fetch,
 ): AiModel {
   switch (config.aiProvider) {
     case "test":
@@ -21,7 +22,7 @@ export function createVerificationModel(
         apiKey: config.aiApiKey,
         model: config.aiModel,
         baseUrl: config.aiBaseUrl,
-      });
+      }, request);
     default:
       throw new HandoffError(
         503,

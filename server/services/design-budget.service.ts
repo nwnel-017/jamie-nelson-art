@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
 import type { AiModel } from "@server/utils/agent/ai-model";
-import type { VerificationModelConfig } from "@server/utils/agent/model-factory";
+import { createVerificationModel, type VerificationModelConfig } from "@server/utils/agent/model-factory";
+import { chatCompletionOutputLimit } from "@server/utils/agent/chat-completion-model";
 import { HandoffError } from "@server/utils/agent/errors";
 
 export const budgetStopMessage =
@@ -52,6 +53,24 @@ export function allowance() {
   return Number.isSafeInteger(units) && units > 0 ? units : 0;
 }
 
+const requirementsModel = "gpt-4.1-2025-04-14";
+const openAiBaseUrl = "https://api.openai.com/v1";
+
+const tokenCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const chatUsage = z.object({
+  id: z.string().trim().min(1),
+  model: z.literal(requirementsModel),
+  service_tier: z.literal("default"),
+  usage: z.object({
+    prompt_tokens: tokenCount,
+    completion_tokens: tokenCount,
+    total_tokens: tokenCount,
+    prompt_tokens_details: z.object({ cached_tokens: tokenCount.optional() }).optional(),
+  }),
+});
+
+type ModelUsage = { input_tokens: number; output_tokens: number; cached_tokens: number };
+
 export function createBudgetModel(
   config: VerificationModelConfig,
   client: SupabaseClient<Database>,
@@ -60,88 +79,89 @@ export function createBudgetModel(
   stage: "analysis" | "clarification",
   request: typeof fetch = fetch,
 ): AiModel {
+  const isTest = config.aiProvider === "test";
   return {
-    generate: async (input) => {
-      try {
-        const content = [
-          {
-            type: "input_text",
-            text: JSON.stringify({
-              instructions: input.instructions,
-              changeOptions: input.changeOptions,
-              ...(input.draft
-                ? {
-                    design_draft: input.draft,
-                    user_answers: input.answers ?? [],
-                  }
-                : {}),
-            }),
-          },
-          ...(input.images ?? []).flatMap((image) => [
-            {
-              type: "input_text",
-              text: JSON.stringify({
-                image_id: image.id,
-                question_id: image.question_id,
-                filename: image.filename,
-              }),
-            },
-            { type: "input_image", image_url: image.url, detail: "high" },
-          ]),
-          ...(input.image
-            ? [
-                {
-                  type: "input_image",
-                  image_url: `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString("base64")}`,
-                  detail: "high",
-                },
-              ]
-            : []),
-        ];
-        const response = await budgetResponse(config, client, id, owner, stage, {
-          model: config.aiModel, instructions: input.systemPrompt,
-          input: [{ role: "user", content }], stream: false,
-          text: { format: { type: "json_object" } },
-        }, request);
-        const result = await response.json();
-        if (result.status !== "completed")
-          throw new HandoffError(
-            502,
-            "The analysis did not finish. Your draft has been kept.",
-            "ANALYSIS_FAILED",
-          );
-        const output = z
-          .array(
-            z.object({
-              type: z.string(),
-              content: z
-                .array(
-                  z.object({ type: z.string(), text: z.string().optional() }),
-                )
-                .optional(),
-            }),
-          )
-          .safeParse(result.output);
-        const text = output.success
-          ? output.data
-              .filter((item) => item.type === "message")
-              .flatMap((item) => item.content ?? [])
-              .filter((item) => item.type === "output_text")
-              .map((item) => item.text ?? "")
-              .join("")
-          : "";
-        if (!text)
-          throw new HandoffError(
-            502,
-            "The analysis returned no text.",
-            "ANALYSIS_FAILED",
-          );
-        return { text };
-      } catch (error) {
-        if (error instanceof HandoffError)
-          throw error;
+    async generate(input) {
+      const limit = allowance();
+      const imageCount = (input.images?.length ?? 0) + Number(!!input.image);
+      const supported = isTest || (
+        config.aiProvider === "chat-completions" &&
+        config.aiModel === requirementsModel &&
+        config.aiBaseUrl.replace(/\/$/, "") === openAiBaseUrl &&
+        !!config.aiApiKey.trim()
+      );
+      if (!limit || !supported || imageCount > 1500) {
+        await budgetAction(client, id, owner, "stop", {
+          reason: !limit ? "invalid_configuration" : "unsupported_provider",
+        });
         throw budgetStop();
       }
+
+      const requestId = randomUUID();
+      const admitted = await budgetAction(client, id, owner, "reserve", {
+        allowance: limit,
+        image_count: imageCount,
+        request_id: requestId,
+        stage,
+        model: requirementsModel,
+        max_output_tokens: chatCompletionOutputLimit,
+        require_full_output: true,
+      });
+      if (admitted.state !== "reserved") throw budgetStop();
+
+      async function settle(usage: ModelUsage) {
+        let settled;
+        try {
+          settled = await budgetAction(client, id, owner, "settle", { request_id: requestId, ...usage });
+        } catch {
+          return uncertain();
+        }
+        if (settled.state !== "settled") throw budgetStop();
+      }
+
+      async function uncertain(): Promise<never> {
+        await budgetAction(client, id, owner, "uncertain", { request_id: requestId });
+        throw budgetStop();
+      }
+
+      if (admitted.max_output_tokens !== chatCompletionOutputLimit) return uncertain();
+
+      if (isTest) {
+        const result = await createVerificationModel(config).generate(input).catch(uncertain);
+        await settle({ input_tokens: 5000, output_tokens: 100, cached_tokens: 0 });
+        return result;
+      }
+
+      const model = createVerificationModel(config, async (url, init) => {
+        let body: unknown;
+        let usage: ModelUsage;
+        try {
+          const headers = new Headers(init?.headers);
+          headers.set("X-Client-Request-Id", requestId);
+          const response = await request(url, {
+            ...init,
+            headers,
+            body: JSON.stringify({ ...JSON.parse(String(init?.body)), service_tier: "default" }),
+          });
+          if (!response.ok) return uncertain();
+          body = await response.json();
+          const parsed = chatUsage.parse(body).usage;
+          const cached = parsed.prompt_tokens_details?.cached_tokens ?? 0;
+          if (parsed.total_tokens !== parsed.prompt_tokens + parsed.completion_tokens || cached > parsed.prompt_tokens) {
+            return uncertain();
+          }
+          usage = {
+            input_tokens: parsed.prompt_tokens,
+            output_tokens: parsed.completion_tokens,
+            cached_tokens: cached,
+          };
+        } catch {
+          return uncertain();
+        }
+        await settle(usage);
+        return Response.json(body);
+      });
+      return model.generate(input);
     },
   };
 }
@@ -161,7 +181,7 @@ function supportedTool(tool: unknown): boolean {
     Array.isArray(value.tools) && value.tools.every(localTool);
 }
 
-// Both application analysis and external workers send inference only here.
+// External workers forward their inference through this Responses transport.
 export async function budgetResponse(
   config: VerificationModelConfig,
   client: SupabaseClient<Database>,

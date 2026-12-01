@@ -12,7 +12,11 @@ import type {
 import type { RequirementsServer } from "../helpers/requirements-server";
 import { buildRequirementsHarness } from "../helpers/requirements-browser.mjs";
 
-const test = base.extend<{ app: RequirementsServer }, { harness: string }>({
+const test = base.extend<{
+  app: RequirementsServer;
+  model: { provider?: string; allowance?: string };
+}, { harness: string }>({
+  model: [{}, { option: true }],
   harness: [
     // eslint-disable-next-line no-empty-pattern -- Playwright requires destructured fixtures.
     async ({}, use) => {
@@ -26,11 +30,11 @@ const test = base.extend<{ app: RequirementsServer }, { harness: string }>({
     },
     { scope: "worker" },
   ],
-  app: async ({ page, harness }, use) => {
+  app: async ({ page, harness, model }, use) => {
     const { startRequirementsServer } = (await import(
       pathToFileURL(join(harness, "server.mjs")).href
     )) as typeof import("../helpers/requirements-server");
-    const app = await startRequirementsServer(harness);
+    const app = await startRequirementsServer(harness, model);
     try {
       await page.goto(app.url);
       await use(app);
@@ -269,7 +273,7 @@ test("failed clarification preserves answers and the draft, then retries the sam
   expect((await failed.json()).data.code).toBe("ANALYSIS_FAILED");
   await expect(
     page.getByText(
-      "The analysis did not finish. Your draft has been kept.",
+      "Could not verify the design. Please try again.",
       { exact: true },
     ),
   ).toBeVisible();
@@ -536,4 +540,32 @@ test("repeated clarification exhausts the analysis budget and disables further s
     { status: "completed", version: 3 },
     { status: "completed", version: 4 },
   ]);
+});
+
+test.describe("test model budget", () => {
+  test.use({ model: { provider: "test", allowance: "2.164" } });
+
+  test("budget exhaustion preserves the draft and remains stopped after reload", async ({ page, app }) => {
+    const request = await submitDesign(page);
+    const answers = Object.fromEntries(
+      request.draft!.clarifying_questions.map(({ question }) => [question, "Use the gallery design"]),
+    );
+    await answerQuestions(page, answers);
+    const stopped = await submitAnswers(page, request.id);
+    expect(stopped.status()).toBe(422);
+    expect((await stopped.json()).data.code).toBe("BUDGET_STOP");
+
+    const stopMessage = page.getByText(
+      "Design update stopped because its spending allowance is exhausted or uncertain. Your progress has been kept. Contact the developer.",
+      { exact: true },
+    );
+    await expect(stopMessage).toBeVisible();
+    await page.reload();
+    await expect(stopMessage).toBeVisible();
+    await expect(page.getByRole("button", { name: "Submit", exact: true })).toHaveCount(0);
+    const analyses = await history(app, request.id);
+    expect(analyses.filter(({ status }) => status === "completed")).toMatchObject([
+      { version: 1, plan: request.draft!.plan, clarifying_questions: request.draft!.clarifying_questions },
+    ]);
+  });
 });

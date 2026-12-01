@@ -1,17 +1,19 @@
 import { expect, it, vi } from "vitest";
 import { budgetResponse, createBudgetModel } from "../../server/services/design-budget.service";
 
-it("unavailable budget storage prevents contacting the provider", async () => {
+it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting the provider", async (mode) => {
   vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
   const request = vi.fn();
   const model = createBudgetModel(
     {
-      aiProvider: "responses",
+      aiProvider: "chat-completions",
       aiModel: "gpt-4.1-2025-04-14",
       aiApiKey: "fake",
       aiBaseUrl: "https://api.openai.com/v1",
     },
-    { rpc: async () => ({ error: new Error("unavailable") }) } as never,
+    { rpc: async () => mode === "unavailable"
+      ? { error: new Error("unavailable") }
+      : { data: { state: "reserved", max_output_tokens: 606 }, error: null } } as never,
     "update",
     "owner",
     "analysis",
