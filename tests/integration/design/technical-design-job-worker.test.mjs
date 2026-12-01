@@ -53,7 +53,7 @@ test("direct implementation keeps publishing and backend credentials outside the
     readFileSync(".github/workflows/implement-design.yml", "utf8"),
   ).jobs;
   assert.equal(jobs.plan, undefined);
-  assert.deepEqual(jobs.implement.permissions, { contents: "read" });
+  assert.deepEqual(jobs.implement.permissions, { contents: "read", "id-token": "write" });
   assert.deepEqual(jobs.report.permissions, {
     contents: "read",
     "id-token": "write",
@@ -69,7 +69,7 @@ test("direct implementation keeps publishing and backend credentials outside the
     jobs.publish.steps.find((s) => s.name === "Open pull request").run,
     /context_run_id/,
   );
-  assert.deepEqual(jobs.report.needs, ["claim", "implement"]);
+  assert.deepEqual(jobs.report.needs, ["claim", "implement", "publish"]);
 });
 test("claim authenticates with dedicated audience and saves exactly the approved snapshot", async (t) => {
   const env = await environment(t);
@@ -115,6 +115,17 @@ test("result reports implementation handoff without generated technical output",
   }
 });
 
+test("Implementation routes pinned Codex through scoped budget authorization and always preserves its patch", () => {
+  const jobs = parse(readFileSync(".github/workflows/implement-design.yml", "utf8")).jobs;
+  const agent = jobs.implement.steps.find(s => s.uses?.startsWith("openai/"));
+  assert.equal(agent.with["codex-version"], "0.169.0");
+  assert.equal(agent.with["openai-api-key"], "${{ steps.budget.outputs.token }}");
+  assert.match(agent.with["responses-api-endpoint"], /technical-jobs.*responses/);
+  assert.equal(jobs.implement.steps.find(s => s.name === "Export generated patch").if, "always()");
+  assert.equal(jobs.implement.steps.find(s => s.name === "Transfer patch to isolated publisher").if, "always()");
+  assert.ok(jobs.publish.steps.find(s => s.run?.includes("technical-design-job-worker.mjs review-dispatch")));
+});
+
 test("the implementation model receives no production database credentials or worker identity", () => {
   const workflow = parse(
     readFileSync(".github/workflows/implement-design.yml", "utf8"),
@@ -125,7 +136,7 @@ test("the implementation model receives no production database credentials or wo
     undefined,
     "Model job must not load production environment secrets",
   );
-  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.deepEqual(job.permissions, { contents: "read", "id-token": "write" });
   const secrets = [
     ...JSON.stringify({ env: workflow.env, job }).matchAll(
       /secrets\.([A-Z_]+)/g,
@@ -133,8 +144,8 @@ test("the implementation model receives no production database credentials or wo
   ].map((match) => match[1]);
   assert.deepEqual(
     secrets,
-    ["OPENAI_API_KEY"],
-    "Only model authentication belongs in the model job",
+    [],
+    "Provider credentials stay outside the model job",
   );
   const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
   assert.equal(agent.with.sandbox, "workspace-write");

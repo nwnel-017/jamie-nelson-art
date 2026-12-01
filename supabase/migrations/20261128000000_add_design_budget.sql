@@ -166,3 +166,17 @@ $$;
 revoke all on function public.design_budget_action(uuid, text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.design_budget_action(uuid, text, text, jsonb) to service_role;
 
+-- A workflow exit code cannot complete a stopped or unsettled update.
+create or replace function public.finish_technical_design_job(p_job_id uuid, p_run_id text, p_run_attempt integer)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare job public.technical_design_jobs; budget public.design_budgets;
+begin
+  select * into job from public.technical_design_jobs where id = p_job_id for update;
+  if not found or job.github_run_id is distinct from p_run_id or job.github_run_attempt is distinct from p_run_attempt then return false; end if;
+  select * into budget from public.design_budgets where design_request_id = job.design_request_id for update;
+  if not found or budget.status <> 'running' or budget.reservation is not null or not (budget.stages ? 'implementation') then return false; end if;
+  if job.status = 'completed' then return true; end if;
+  if job.status <> 'running' then return false; end if;
+  update public.technical_design_jobs set status = 'completed', finished_at = now() where id = job.id;
+  return true;
+end; $$;

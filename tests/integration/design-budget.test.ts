@@ -18,6 +18,7 @@ import { initialDraftAnalysis } from "../../server/utils/agent/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
+import responses from "../../server/api/agent/technical-jobs/[id]/responses.post";
 import clarify from "../../server/api/agent/clarify-requirements/[id].post";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import { getCanvaVerifiers } from "../../server/utils/agent/canva";
@@ -506,6 +507,142 @@ it("unknown model pricing stops the owned update before inference", async () => 
   }
 });
 
+
+it.each(["short", "long"])("Implementation %s context settles on the original analysis balance", async (context) => {
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "6");
+  const db = client();
+  const id = await update(db);
+  try {
+    await createBudgetModel(config, db, id, "budget-owner", "analysis", async () => provider()).generate(input);
+    await implementationJob(db, id);
+    const inference: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.model).toBe("gpt-5.4");
+      expect(body.max_output_tokens).toBe(8192);
+      expect(body.service_tier).toBe("default");
+      return new Response('data: ' + JSON.stringify({ type: "response.completed", response: {
+        id: "resp_worker", model: "gpt-5.4", service_tier: "default", status: "completed",
+        usage: context === "short" ? { input_tokens: 1000, output_tokens: 100, total_tokens: 1100, input_tokens_details: { cached_tokens: 500 } } : { input_tokens: 300000, output_tokens: 100, total_tokens: 300100, input_tokens_details: { cached_tokens: 100000 } },
+      } }) + '\n\n', { headers: { "content-type": "text/event-stream" } });
+    };
+    await budgetResponse({ ...config, aiModel: "gpt-5.4" }, db, id, "budget-owner", "implementation", {
+      model: "gpt-5.4", input: [], stream: true, tools: [{ type: "function", name: "shell", parameters: {} }],
+    }, inference);
+    expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({
+      spent_nano: context === "short" ? 4925000 : 1054300000, reservation: null, stages: { implementation: { spent_nano: context === "short" ? 2875000 : 1052250000 } },
+    });
+    if (context === "long") return;
+    await expect(budgetResponse({ ...config, aiModel: "gpt-5.4" }, db, id, "budget-owner", "implementation", {
+      model: "gpt-5.4", input: [], stream: true,
+    }, async () => new Response('data: {"type":"response.created"}\n\n'))).rejects.toMatchObject({ code: "BUDGET_STOP" });
+    expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({
+      status: "stopped", reservation: { stage: "implementation", model: "gpt-5.4" },
+    });
+  } finally { await db.from("design_requests").delete().eq("id", id); }
+});
+
+it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "failed", "truncated", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "missing", "failed", "truncated", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
+  const { authorizeWorker, workerBudget } = await import("../../server/services/design-worker-budget.service");
+  const { finishTechnicalDesignJob } = await import("../../server/services/technical-design-jobs.service");
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "6");
+  vi.stubEnv("AI_DESIGN_WORKER_SECRET", "test-only-worker-secret-at-least-32-bytes");
+  const db = client();
+  const id = await update(db);
+  const run = { runId: "44", runAttempt: 1 };
+  let server: ReturnType<typeof createServer> | undefined;
+  try {
+    const job = await implementationJob(db, id, run);
+    const token = (await authorizeWorker(db, job!.id, run)).token;
+    await expect(authorizeWorker(db, job!.id, { ...run, runId: "45" })).rejects.toMatchObject({ statusCode: 403 });
+    vi.mocked(serverSupabaseServiceRole).mockReturnValue(db);
+    vi.stubGlobal("setHeader", () => {});
+    vi.stubGlobal("useRuntimeConfig", () => config);
+    const transport = fetch;
+    let calls = 0;
+    const kinds: string[] = [];
+    let release!: () => void;
+    let entered!: () => void;
+    const active = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(url) !== "https://api.openai.com/v1/responses") return transport(url, init);
+      calls++;
+      if (mode === "overlap") { entered(); await gate; }
+      const payload = JSON.parse(String(init?.body));
+      if (mode === "failed") return new Response("Controlled failure", { status: 503 });
+      if (mode === "drop" || mode === "truncated") return new Response('data: {"type":"response.created","response":{"id":"resp_worker"}}\n\n');
+      const event = (type: string, data: object) => 'data: ' + JSON.stringify({ type, ...data }) + '\n\n';
+      const prefix = mode === "http" || mode === "missing" ? "" : event("response.created", { response: { id: `resp_${calls}` } }) + event("response.output_item.done", { item: calls === 1 ? {
+        type: "function_call", call_id: "call_1", name: "get_goal", arguments: "{}",
+      } : { type: "message", role: "assistant", id: `msg_${calls}`, content: [{ type: "output_text", text: "Complete" }] } });
+      if (payload.client_metadata?.["x-codex-turn-metadata"]) kinds.push(JSON.parse(payload.client_metadata["x-codex-turn-metadata"]).request_kind);
+      return new Response(prefix + 'data: ' + JSON.stringify({ type: "response.completed", response: {
+        id: `resp_${calls}`, model: "gpt-5.4", service_tier: "default", status: "completed",
+        ...(mode === "missing" ? {} : { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }),
+      } }) + '\n\n');
+    });
+    const app = createApp();
+    app.use(createRouter().post("/jobs/:id/responses", responses));
+    server = createServer(toNodeListener(app)); server.listen(0, "127.0.0.1"); await once(server, "listening");
+    const address = server.address() as { port: number };
+    const send = (jobId = job!.id, body = { model: "gpt-5.4", input: [], stream: true }) => transport(`http://127.0.0.1:${address.port}/jobs/${jobId}/responses`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(mode === "state" ? { ...body, input: [{ type: "item_reference", id: "unresolved" }] } : mode === "hosted-tool" ? { ...body, tools: [{ type: "web_search" }, { type: "image_generation" }, { type: "mcp", server_url: "https://controlled.invalid" }] } : mode === "forged-update" ? { ...body, update_id: randomUUID(), stage: "analysis" } : mode === "alternate-provider" ? { ...body, model: "foreign-model", base_url: "https://controlled.invalid" } : body),
+    });
+    expect((await send(randomUUID())).status).toBe(401);
+    const before = await budgetAction(client(), id, "budget-owner", "inspect");
+    if (mode === "overlap") {
+      const pending = send();
+      await active;
+      try {
+        expect((await send()).status).toBe(409);
+        await expect(authorizeWorker(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
+        expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({ status: "running", reservation: { stage: "implementation" } });
+      } finally { release(); }
+      expect((await pending).status).toBe(200);
+    } else if (["cli", "compact", "drop"].includes(mode)) {
+      const { runBudgetCli } = await import("../helpers/design-budget-cli.mjs");
+      const result = await runBudgetCli(`http://127.0.0.1:${address.port}/jobs/${job.id}/responses`, token, mode === "compact");
+      if (mode !== "drop") expect(result.code, result.stderr).toBe(0);
+    } else expect((await send()).status).toBe(["missing", "failed", "truncated", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 422 : 200);
+    if (["missing", "failed", "truncated", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
+      const attempted = await db.rpc("finish_technical_design_job", { p_job_id: job.id, p_run_id: run.runId, p_run_attempt: 1 });
+      expect(attempted.data).toBe(false);
+      await expect(finishTechnicalDesignJob(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
+      expect(await budgetAction(client(), id, "budget-owner", "inspect")).toMatchObject({ status: "stopped", reservation: ["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? null : { stage: "implementation" } });
+      const stopped = await budgetAction(client(), id, "budget-owner", "inspect");
+      if (["missing", "failed", "truncated", "drop"].includes(mode)) {
+        expect(stopped).toMatchObject({ stop_reason: "unknown_usage", spent_nano: before.spent_nano });
+        expect(stopped.stages).toEqual(before.stages);
+      }
+      expect((await send()).status).toBe(422);
+      await expect(authorizeWorker(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
+      expect(await budgetAction(client(), id, "budget-owner", "inspect")).toEqual(stopped);
+      expect(calls).toBe(["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 0 : 1);
+    } else {
+      expect(calls).toBeGreaterThanOrEqual(["http", "overlap"].includes(mode) ? 1 : 2);
+      if (mode === "compact") expect(kinds).toContain("compaction");
+      await workerBudget(db, job.id, run, true);
+      await finishTechnicalDesignJob(db, job.id, run);
+      await finishTechnicalDesignJob(db, job.id, run);
+      expect((await send()).status).toBe(403);
+    }
+  } finally {
+    server?.closeAllConnections();
+    if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await db.from("design_requests").delete().eq("id", id);
+  }
+});
+
+async function implementationJob(db: ReturnType<typeof client>, id: string, run = { runId: "44", runAttempt: 1 }) {
+    const submissionId = randomUUID();
+    await reserveAnalysis(db, { requestId: id, userId: "budget-owner", submissionId, baseVersion: 0, payloadHash: "worker", limit: 4 });
+    await finishAnalysis(db, { requestId: id, userId: "budget-owner", submissionId, baseVersion: 0,
+      analysis: { response: "Approved", plan: { steps: [{ id: "step-1", action: "Make gallery blue", target: "/gallery" }] }, requirements: ["Make gallery blue"], ambiguities: [], clarifying_questions: [], ready: true }, answers: [], limit: 4 });
+    const { reserveTechnicalDesignJob, claimTechnicalDesignJob } = await import("../../server/services/technical-design-jobs.service");
+    const { job } = await reserveTechnicalDesignJob(db, { requestId: id, userId: "budget-owner", repositorySha: "a".repeat(40), model: "gpt-5.4", promptVersion: "image-implementation-v1" });
+    expect((await claimTechnicalDesignJob(db, job.id, run)).claimed).toBe(true);
+    return job;
+}
 
 it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a new process and stages', async mode => {
   const { fork } = await import('node:child_process');
