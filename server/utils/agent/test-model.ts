@@ -1,4 +1,4 @@
-import { AiModelAdapter, type AiModel } from "./ai-model";
+import { AiModelAdapter, type AiModel, type RecordModelUsage } from "./ai-model";
 import type { VerificationResult } from "./design-request";
 
 const response: VerificationResult = {
@@ -31,8 +31,9 @@ const response: VerificationResult = {
 };
 
 /** Deterministic adapter for testing the full flow without an external model. */
-export function createTestModel(): AiModel {
+export function createTestModel(recordUsage?: RecordModelUsage): AiModel {
   return new AiModelAdapter(async (input) => {
+    await recordUsage?.({ input_tokens: 5000, output_tokens: 100, cached_tokens: 0 });
     if (!input.draft) return JSON.stringify(response);
     const answers = input.answers ?? [];
     const vague =

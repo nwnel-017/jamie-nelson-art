@@ -2,11 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../types/supabase/database";
-import {
-  budgetAction,
-  createBudgetModel,
-  budgetResponse,
-} from "../../server/services/design-budget.service";
+import { budgetAction, budgetResponse } from "../../server/services/design-budget.service";
+import { createVerificationModel } from "../../server/utils/agent/model-factory";
 import {
   getRequestWithDraft,
   reserveAnalysis,
@@ -126,7 +123,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     return provider();
   };
   try {
-    const pending = createBudgetModel(
+    const pending = createVerificationModel(
       chatConfig,
       db,
       id,
@@ -136,7 +133,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     ).generate(input);
     await started;
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         chatConfig,
         client(),
         id,
@@ -146,7 +143,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
       ).generate(input),
     ).rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         chatConfig,
         client(),
         id,
@@ -155,7 +152,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
         fake,
       ).generate(input),
     ).rejects.toMatchObject({ statusCode: 404 });
-    await createBudgetModel(
+    await createVerificationModel(
       chatConfig,
       client(),
       other,
@@ -189,7 +186,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
       }),
     ).toMatchObject({ state: "stale" });
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         chatConfig,
         client(),
         id,
@@ -211,7 +208,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     });
     const noCall = vi.fn();
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         chatConfig,
         client(),
         id,
@@ -244,7 +241,7 @@ it.each(["success", "stop"])(
     });
     const initialText = await createTestModel().generate(input);
     const result = await new VerificationAgent(
-      createBudgetModel(chatConfig, db, id, "budget-owner", "analysis", async () =>
+      createVerificationModel(chatConfig, db, id, "budget-owner", "analysis", async () =>
         provider(initialText.text),
       ),
     ).run(input);
@@ -350,7 +347,7 @@ it("settles exact exhaustion and authoritative incomplete output without another
   const id = await update(db);
   try {
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         chatConfig,
         db,
         id,
@@ -374,7 +371,7 @@ it("settles exact exhaustion and authoritative incomplete output without another
     ).toMatchObject({ spent_nano: 2160688000, reservation: null });
     const fake = vi.fn();
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         chatConfig,
         client(),
         id,
@@ -428,7 +425,7 @@ it.each([
     const inference = vi.fn(fake);
     try {
       await expect(
-        createBudgetModel(
+        createVerificationModel(
           chatConfig,
           db,
           id,
@@ -446,7 +443,7 @@ it.each([
         reservation: { amount_nano: 2160688000 },
       });
       await expect(
-        createBudgetModel(chatConfig, db, id, "budget-owner", "clarification", inference).generate(input),
+        createVerificationModel(chatConfig, db, id, "budget-owner", "clarification", inference).generate(input),
       ).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(inference).toHaveBeenCalledTimes(1);
     } finally {
@@ -464,7 +461,7 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
     const fake = vi.fn();
     try {
       await expect(
-        createBudgetModel(
+        createVerificationModel(
           chatConfig,
           db,
           id,
@@ -494,7 +491,7 @@ it("unknown model pricing stops the owned update before inference", async () => 
   const fake = vi.fn();
   try {
     await expect(
-      createBudgetModel(
+      createVerificationModel(
         { ...chatConfig, aiModel: "unknown" },
         db,
         id,
@@ -675,7 +672,7 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
     expect(held).toMatchObject({ spent_nano: 0, reservation: { stage: 'analysis', amount_nano: 2160688000 } });
     vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
     const fake = vi.fn(async () => provider());
-    await expect(createBudgetModel(chatConfig, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
+    await expect(createVerificationModel(chatConfig, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
     expect(fake).not.toHaveBeenCalled();
     expect(await budgetAction(client(), id, 'budget-owner', 'settle', { request_id: 'foreign', input_tokens: 1, cached_tokens: 0, output_tokens: 1 })).toMatchObject({ state: 'stale' });
     expect((await budgetAction(client(), id, 'budget-owner', 'inspect')).reservation).toEqual(held.reservation);
