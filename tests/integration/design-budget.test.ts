@@ -35,6 +35,7 @@ const config = {
   aiApiKey: "fake",
   aiBaseUrl: "https://api.openai.com/v1",
 };
+const chatConfig = { ...config, aiProvider: "chat-completions" };
 const input = {
   systemPrompt: "Return JSON",
   instructions: "Update gallery",
@@ -90,18 +91,22 @@ function provider(
 ) {
   return new Response(
     JSON.stringify({
-      id: "resp_fake",
+      id: "chatcmpl_fake",
       model: config.aiModel,
       service_tier: "default",
-      status: "completed",
-      usage,
-      output: [{ type: "message", content: [{ type: "output_text", text }] }],
+      usage: usage && typeof usage === "object" ? {
+        prompt_tokens: Reflect.get(usage, "input_tokens"),
+        completion_tokens: Reflect.get(usage, "output_tokens"),
+        total_tokens: Reflect.get(usage, "total_tokens"),
+        prompt_tokens_details: { cached_tokens: Reflect.get(usage, "input_tokens_details")?.cached_tokens },
+      } : usage,
+      choices: [{ finish_reason: "stop", message: { content: text } }],
     }),
   );
 }
 
 it("bounds sequential calls, rejects overlap and foreign owners, and retains unknown holds across clients", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "2.1");
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "2.17");
   const db = client();
   const id = await update(db);
   const other = await update(db);
@@ -115,14 +120,14 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     release = r;
   });
   const fake: typeof fetch = async (_url, init) => {
-    caps.push(JSON.parse(String(init?.body)).max_output_tokens);
+    caps.push(JSON.parse(String(init?.body)).max_completion_tokens);
     entered();
     await gate;
     return provider();
   };
   try {
     const pending = createBudgetModel(
-      config,
+      chatConfig,
       db,
       id,
       "budget-owner",
@@ -132,7 +137,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     await started;
     await expect(
       createBudgetModel(
-        config,
+        chatConfig,
         client(),
         id,
         "budget-owner",
@@ -142,7 +147,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     ).rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
     await expect(
       createBudgetModel(
-        config,
+        chatConfig,
         client(),
         id,
         "foreign-owner",
@@ -151,7 +156,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
       ).generate(input),
     ).rejects.toMatchObject({ statusCode: 404 });
     await createBudgetModel(
-      config,
+      chatConfig,
       client(),
       other,
       "budget-owner",
@@ -160,7 +165,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     ).generate(input);
     release();
     await pending;
-    expect(caps).toEqual([606]);
+    expect(caps).toEqual([8192]);
     const saved = await budgetAction(client(), id, "budget-owner", "inspect");
     expect(saved).toMatchObject({
       status: "running",
@@ -185,29 +190,29 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
     ).toMatchObject({ state: "stale" });
     await expect(
       createBudgetModel(
-        config,
+        chatConfig,
         client(),
         id,
         "budget-owner",
         "clarification",
         async (_url, init) => {
-          caps.push(JSON.parse(String(init?.body)).max_output_tokens);
+          caps.push(JSON.parse(String(init?.body)).max_completion_tokens);
           return provider("{}", null);
         },
       ).generate(input),
     ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-    expect(caps).toEqual([606, 349]);
+    expect(caps).toEqual([8192, 8192]);
     const stopped = await budgetAction(client(), id, "budget-owner", "inspect");
     expect(stopped).toMatchObject({
       status: "stopped",
       stop_reason: "unknown_usage",
       spent_nano: 2050000,
-      reservation: { stage: "clarification", amount_nano: 2097944000 },
+      reservation: { stage: "clarification", amount_nano: 2160688000 },
     });
     const noCall = vi.fn();
     await expect(
       createBudgetModel(
-        config,
+        chatConfig,
         client(),
         id,
         "budget-owner",
@@ -239,7 +244,7 @@ it.each(["success", "stop"])(
     });
     const initialText = await createTestModel().generate(input);
     const result = await new VerificationAgent(
-      createBudgetModel(config, db, id, "budget-owner", "analysis", async () =>
+      createBudgetModel(chatConfig, db, id, "budget-owner", "analysis", async () =>
         provider(initialText.text),
       ),
     ).run(input);
@@ -259,7 +264,7 @@ it.each(["success", "stop"])(
     });
     vi.stubGlobal("setHeader", () => {});
     vi.stubGlobal("useRuntimeConfig", () => ({
-      ...config,
+      ...chatConfig,
       canvaAppId: "budget-app",
       canvaAllowedUserIds: "budget-owner",
       maxAnalyzeAttempts: 4,
@@ -269,10 +274,10 @@ it.each(["success", "stop"])(
     vi.stubGlobal(
       "fetch",
       async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        if (String(url) !== "https://api.openai.com/v1/responses")
+        if (String(url) !== "https://api.openai.com/v1/chat/completions")
           return transport(url, init);
         const payload = JSON.parse(String(init?.body));
-        const data = JSON.parse(payload.input[0].content[0].text);
+        const data = JSON.parse(payload.messages[1].content[0].text);
         const text = await createTestModel().generate({
           ...input,
           draft: data.design_draft,
@@ -340,13 +345,13 @@ it.each(["success", "stop"])(
 );
 
 it("settles exact exhaustion and authoritative incomplete output without another inference", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "2.1");
+  vi.stubEnv("AI_DESIGN_BUDGET_USD", "2.160688");
   const db = client();
   const id = await update(db);
   try {
     await expect(
       createBudgetModel(
-        config,
+        chatConfig,
         db,
         id,
         "budget-owner",
@@ -354,23 +359,23 @@ it("settles exact exhaustion and authoritative incomplete output without another
         async () => {
           const result = await provider("{}", {
             input_tokens: 1047576,
-            output_tokens: 606,
-            total_tokens: 1048182,
+            output_tokens: 8192,
+            total_tokens: 1055768,
             input_tokens_details: { cached_tokens: 0 },
           }).json();
           return new Response(
-            JSON.stringify({ ...result, status: "incomplete" }),
+            JSON.stringify({ ...result, choices: [{ ...result.choices[0], finish_reason: "length" }] }),
           );
         },
       ).generate(input),
-    ).rejects.toMatchObject({ code: "ANALYSIS_FAILED" });
+    ).rejects.toMatchObject({ statusCode: 502 });
     expect(
       await budgetAction(client(), id, "budget-owner", "inspect"),
-    ).toMatchObject({ spent_nano: 2100000000, reservation: null });
+    ).toMatchObject({ spent_nano: 2160688000, reservation: null });
     const fake = vi.fn();
     await expect(
       createBudgetModel(
-        config,
+        chatConfig,
         client(),
         id,
         "budget-owner",
@@ -424,7 +429,7 @@ it.each([
     try {
       await expect(
         createBudgetModel(
-          config,
+          chatConfig,
           db,
           id,
           "budget-owner",
@@ -440,6 +445,10 @@ it.each([
         spent_nano: 0,
         reservation: { amount_nano: 2160688000 },
       });
+      await expect(
+        createBudgetModel(chatConfig, db, id, "budget-owner", "clarification", inference).generate(input),
+      ).rejects.toMatchObject({ code: "BUDGET_STOP" });
+      expect(inference).toHaveBeenCalledTimes(1);
     } finally {
       await db.from("design_requests").delete().eq("id", id);
     }
@@ -456,7 +465,7 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
     try {
       await expect(
         createBudgetModel(
-          config,
+          chatConfig,
           db,
           id,
           "budget-owner",
@@ -486,7 +495,7 @@ it("unknown model pricing stops the owned update before inference", async () => 
   try {
     await expect(
       createBudgetModel(
-        { ...config, aiModel: "unknown" },
+        { ...chatConfig, aiModel: "unknown" },
         db,
         id,
         "budget-owner",
@@ -513,7 +522,7 @@ it.each(["short", "long"])("Implementation %s context settles on the original an
   const db = client();
   const id = await update(db);
   try {
-    await createBudgetModel(config, db, id, "budget-owner", "analysis", async () => provider()).generate(input);
+    await createBudgetModel(chatConfig, db, id, "budget-owner", "analysis", async () => provider()).generate(input);
     await implementationJob(db, id);
     const inference: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body));
@@ -666,7 +675,7 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
     expect(held).toMatchObject({ spent_nano: 0, reservation: { stage: 'analysis', amount_nano: 2160688000 } });
     vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
     const fake = vi.fn(async () => provider());
-    await expect(createBudgetModel(config, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
+    await expect(createBudgetModel(chatConfig, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
     expect(fake).not.toHaveBeenCalled();
     expect(await budgetAction(client(), id, 'budget-owner', 'settle', { request_id: 'foreign', input_tokens: 1, cached_tokens: 0, output_tokens: 1 })).toMatchObject({ state: 'stale' });
     expect((await budgetAction(client(), id, 'budget-owner', 'inspect')).reservation).toEqual(held.reservation);
@@ -720,7 +729,7 @@ it("settles namespaced local tools against the durable allowance", async () => {
     await budgetResponse(config, db, id, "budget-owner", "analysis", {
       model: config.aiModel, input: [],
       tools: [{ type: "namespace", name: "local", tools: [{ type: "function", name: "inspect", parameters: {} }] }],
-    }, async () => provider());
+    }, async () => Response.json({ id: "resp_namespace", model: config.aiModel, service_tier: "default", status: "completed", usage: { input_tokens: 1000, output_tokens: 100, total_tokens: 1100, input_tokens_details: { cached_tokens: 500 } } }));
     expect(await budgetAction(db, id, "budget-owner", "inspect")).toMatchObject({
       status: "running", reservation: null, stages: { analysis: { input_tokens: 1000, output_tokens: 100 } },
     });
