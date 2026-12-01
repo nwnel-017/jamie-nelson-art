@@ -8,7 +8,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createApp, createRouter, toNodeListener, defineEventHandler } from 'h3';
 import { serverSupabaseServiceRole } from '#supabase/server';
 import responses from '../../server/api/agent/technical-jobs/[id]/responses.post';
-import { budgetAction, createBudgetModel } from '../../server/services/design-budget.service';
+import { budgetAction } from '../../server/services/design-budget.service';
+import { createVerificationModel } from '../../server/utils/agent/model-factory';
 import { reserveAnalysis, finishAnalysis } from '../../server/services/design-drafts.service';
 import { reserveTechnicalDesignJob, claimTechnicalDesignJob } from '../../server/services/technical-design-jobs.service';
 import { authorizeWorker, workerBudget } from '../../server/services/design-worker-budget.service';
@@ -69,7 +70,7 @@ it('actual Action tools and browser share the inherited application balance', as
     const submissionId = randomUUID();
     await reserveAnalysis(db, { requestId: id, userId: owner, submissionId, baseVersion: 0, payloadHash: 'acceptance', limit: 4 });
     await finishAnalysis(db, { requestId: id, userId: owner, submissionId, baseVersion: 0, analysis: { response: 'Approved', requirements: ['Update gallery'], ambiguities: [], clarifying_questions: [], ready: true, plan: { steps: [{ id: 'step-1', action: 'Update gallery', target: '/gallery' }] } }, answers: [], limit: 4 });
-    for (const stage of ['analysis', 'clarification'] as const) await createBudgetModel(analysisConfig, db, id, owner, stage).generate({ systemPrompt: 'Return JSON', instructions: 'Update gallery', changeOptions: [] });
+    for (const stage of ['analysis', 'clarification'] as const) await createVerificationModel(analysisConfig, db, id, owner, stage).generate({ systemPrompt: 'Return JSON', instructions: 'Update gallery', changeOptions: [] });
     const { job } = await reserveTechnicalDesignJob(db, { requestId: id, userId: owner, repositorySha: 'a'.repeat(40), model: config.aiModel, promptVersion: 'image-implementation-v1' });
     await claimTechnicalDesignJob(db, job.id, run);
     const { token } = await authorizeWorker(db, job.id, run);
