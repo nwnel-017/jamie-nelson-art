@@ -1,3 +1,4 @@
+import { chatCompletionOutputLimit } from "./chat-completion-limit";
 import { z } from "zod";
 import { AiModelAdapter, type AiModel } from "./ai-model";
 import { HandoffError } from "./errors";
@@ -7,8 +8,6 @@ interface ChatCompletionConfig {
   model: string;
   baseUrl: string;
 }
-
-export const chatCompletionOutputLimit = 8192;
 
 const completion = z.object({
   choices: z
