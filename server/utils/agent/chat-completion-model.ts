@@ -8,6 +8,8 @@ interface ChatCompletionConfig {
   baseUrl: string;
 }
 
+export const chatCompletionOutputLimit = 8192;
+
 const completion = z.object({
   choices: z
     .array(
@@ -62,7 +64,7 @@ export function createChatCompletionModel(
         body: JSON.stringify({
           model: config.model,
           response_format: { type: "json_object" },
-          max_completion_tokens: 8192,
+          max_completion_tokens: chatCompletionOutputLimit,
           messages: [
             { role: "system", content: input.systemPrompt },
             {
@@ -111,7 +113,8 @@ export function createChatCompletionModel(
       if (!response.ok) throw new Error();
       const result = completion.parse(await response.json());
       return result.choices[0]!.message.content;
-    } catch {
+    } catch (error) {
+      if (error instanceof HandoffError) throw error;
       if (signal.aborted)
         throw new HandoffError(
           504,
