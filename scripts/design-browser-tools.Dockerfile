@@ -1,4 +1,4 @@
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim
+FROM docker.io/library/node:22-bookworm-slim
 WORKDIR /browser
 ENV PLAYWRIGHT_BROWSERS_PATH=/browsers
 COPY package.json package-lock.json ./
