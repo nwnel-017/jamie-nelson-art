@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
 import type { AiModel } from "@server/utils/agent/ai-model";
 import { createVerificationModel, type VerificationModelConfig } from "@server/utils/agent/model-factory";
-import { chatCompletionOutputLimit } from "@server/utils/agent/chat-completion-model";
+import { chatCompletionOutputLimit } from "@server/utils/agent/chat-completion-limit";
 import { HandoffError } from "@server/utils/agent/errors";
 
 export const budgetStopMessage =
