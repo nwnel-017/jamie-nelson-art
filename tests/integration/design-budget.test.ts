@@ -660,8 +660,8 @@ it('independent review and repair workers settle the original balance and cannot
   let server: ReturnType<typeof createServer> | undefined;
   try {
     const job = await implementationJob(db, id);
-    await createBudgetModel(chatConfig, db, id, 'budget-owner', 'analysis', async () => provider()).generate(input);
-    await createBudgetModel(chatConfig, db, id, 'budget-owner', 'clarification', async () => provider()).generate(input);
+    await createVerificationModel(chatConfig, db, id, 'budget-owner', 'analysis', async () => provider()).generate(input);
+    await createVerificationModel(chatConfig, db, id, 'budget-owner', 'clarification', async () => provider()).generate(input);
     const { generateKeyPair, exportJWK, SignJWT } = await import('jose');
     const { publicKey, privateKey } = await generateKeyPair('RS256');
     const jwk = { ...await exportJWK(publicKey), kid: 'review-test' };
