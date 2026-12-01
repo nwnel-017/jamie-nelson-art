@@ -269,7 +269,7 @@ test("failed clarification preserves answers and the draft, then retries the sam
   expect((await failed.json()).data.code).toBe("ANALYSIS_FAILED");
   await expect(
     page.getByText(
-      "Could not refine the design plan. Your previous draft has been kept.",
+      "The analysis did not finish. Your draft has been kept.",
       { exact: true },
     ),
   ).toBeVisible();

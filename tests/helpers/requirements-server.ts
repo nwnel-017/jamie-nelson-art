@@ -3,15 +3,17 @@ import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import * as h3 from "h3";
-import { client, owner, setResponses } from "./requirements-boundaries";
+import { client, owner, setResponses, fakeResponses } from "./requirements-boundaries";
 import { getCanvaVerifiers } from "../../server/utils/agent/canva";
 
 export async function startRequirementsServer(output: string) {
+  process.env.AI_DESIGN_BUDGET_USD = "6";
   setResponses([]);
   const dispatches: Array<{ ref: string; inputs: Record<string, string> }> = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
+    if (url === "https://api.openai.com/v1/responses") return fakeResponses();
     if (url === "https://api.github.com/repos/test/portfolio/commits/master")
       return Response.json({ sha: "a".repeat(40) });
     if (
@@ -36,6 +38,10 @@ export async function startRequirementsServer(output: string) {
       canvaAllowedUserIds: owner,
       canvaExportHosts: "export-download.canva.com",
       maxAnalyzeAttempts: 4,
+      aiProvider: "responses",
+      aiModel: "gpt-4.1-2025-04-14",
+      aiApiKey: "fake-only",
+      aiBaseUrl: "https://api.openai.com/v1",
       planningGithubToken: "test-token",
       planningRepository: "test/portfolio",
       planningRepositoryId: "123",

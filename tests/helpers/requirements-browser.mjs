@@ -65,7 +65,6 @@ export async function buildRequirementsHarness(output) {
       resolve: {
         extensions: [".ts", ".js"],
         alias: {
-          "@server/utils/agent/model-factory$": boundaries,
           "#supabase/server$": boundaries,
           "./image$": boundaries,
           "@server": `${root}server`,

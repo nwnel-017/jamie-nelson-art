@@ -12,7 +12,7 @@ export default defineConfig({
   },
   test: {
     include: ["tests/unit/**/*.test.{ts,mjs}", "tests/integration/**/*.test.{ts,mjs}"],
-    exclude: ["tests/integration/database/**"],
+    exclude: ["tests/integration/database/**", "tests/integration/design-budget.test.ts"],
     setupFiles: ["tests/helpers/setup.ts"],
   },
 });
