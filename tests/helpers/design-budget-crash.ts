@@ -9,7 +9,7 @@ const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY ?? 'fake', { 
   headers.delete('authorization');
   return fetch(String(target).replace('/rest/v1/', '/'), { ...init, headers });
 } } });
-await createBudgetModel({ aiProvider: 'responses', aiModel: 'gpt-4.1-2025-04-14', aiBaseUrl: 'https://api.openai.com/v1', aiApiKey: 'fake' }, db, id, 'budget-owner', 'analysis', async () => {
+await createBudgetModel({ aiProvider: 'chat-completions', aiModel: 'gpt-4.1-2025-04-14', aiBaseUrl: 'https://api.openai.com/v1', aiApiKey: 'fake' }, db, id, 'budget-owner', 'analysis', async () => {
   process.send?.('reserved');
   if (mode === 'forwarded') await fetch(upstream, { method: 'POST' });
   return new Promise<Response>(() => {});
