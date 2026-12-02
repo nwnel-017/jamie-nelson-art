@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createApp, createRouter, toNodeListener, defineEventHandler } from 'h3';
 import { serverSupabaseServiceRole } from '#supabase/server';
 import responses from '../../server/api/agent/technical-jobs/[id]/responses.post';
-import { budgetAction } from '../../server/services/design-budget.service';
+import { callBudgetRpc } from '../../server/services/design-budget.service';
 import { createVerificationModel } from '../../server/utils/agent/model-factory';
 import { reserveAnalysis, finishAnalysis } from '../../server/services/design-drafts.service';
 import { reserveTechnicalDesignJob, claimTechnicalDesignJob } from '../../server/services/technical-design-jobs.service';
@@ -79,7 +79,7 @@ it('actual Action tools and browser share the inherited application balance', as
     const baseline = async () => {
       expect(denied).toBe(0); expect(probe).toBe(true); expect(browser).toBe(true); expect(deniedTool).toBe(true); expect(kinds).toContain('compaction'); expect(calls).toBeGreaterThanOrEqual(3);
       await workerBudget(db, job.id, run, true);
-      const balance = await budgetAction(db, id, owner, 'inspect');
+      const balance = await callBudgetRpc(db, "inspect_budget", { p_id: id, p_owner: owner });
       expect(balance).toMatchObject({ status: 'running', reservation: null, stages: { analysis: { input_tokens: 10 }, clarification: { input_tokens: 10 }, implementation: { input_tokens: expect.any(Number) } } });
       return balance;
     };
