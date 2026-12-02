@@ -13,9 +13,9 @@ const review = {
     report: "Compared gallery layout to reference.",
   },
 };
-const evidence = [
-  { commit: head, page, tool: "browser_take_screenshot", visual: true },
-];
+const evidence = ["reference", "phone"].map(viewport => ({
+  commit: head, page, tool: "browser_take_screenshot", visual: true, viewport,
+}));
 
 describe("design review outcome", () => {
   test("passes a complete inspection with trusted visual evidence for the reviewed commit", () => {
@@ -36,13 +36,17 @@ describe("design review outcome", () => {
   });
 
   test.each([
-    ["missing visual evidence", review, head, undefined],
-    [
-      "visual evidence for another commit",
-      review,
-      head,
-      [{ ...evidence[0], commit: "b".repeat(40) }],
-    ],
+    ["reference", [evidence[1]]],
+    ["phone", [evidence[0], { ...evidence[1], commit: "b".repeat(40) }]],
+    ["phone", [evidence[0], { ...evidence[1], page: "http://127.0.0.1:3010/" }]],
+  ])("marks inspection incomplete when %s evidence is missing", (viewport, captures) => {
+    const outcome = reviewOutcome(review, head, captures);
+    assert.equal(outcome.review.inspection.status, "incomplete");
+    assert.equal(outcome.findings, 1);
+    assert.ok(outcome.review.inspection.report.includes(page + " (" + viewport + ")"));
+  });
+
+  test.each([
     ["inspection for another commit", review, "b".repeat(40), evidence],
     [
       "no inspected page",

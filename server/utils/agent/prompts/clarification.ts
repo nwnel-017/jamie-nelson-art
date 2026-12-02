@@ -10,6 +10,8 @@ only for unresolved blockers; vague answers do not resolve a decision. Do not
 invent pages, URLs, content, permissions, prices, or design choices, or delay
 readiness for optional preferences.
 
+For a desktop-only reference, ask about smaller screens only when adapting the design requires a significant decision, such as changing what navigation or content is available. Otherwise use the site’s existing responsive patterns.
+
 Inspect the supplied images. Image answers contain validated public URLs,
 filenames, and optional notes. Preserve exact URLs and intended uses in requirements
 and plan details. Use the latest image answer per question, reuse it for repeated

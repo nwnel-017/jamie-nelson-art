@@ -126,17 +126,39 @@ test("approved images load directly and through image transforms while unapprove
   expect(blocked).toBe(true);
 });
 
-async function capture(tools: BrowserTools) {
-  const screenshot = await tools.call("browser_take_screenshot", { type: "png" });
-  expect(JSON.stringify(screenshot)).toContain("image/png");
+async function checkScreenshot(tools: BrowserTools, viewport: "reference" | "phone") {
+  const screenshot = await tools.call("browser_take_screenshot", { type: "png", viewport }) as {
+    content: { mimeType: string; data: string }[];
+  };
+  const [image] = screenshot.content;
+  expect(image?.mimeType).toBe("image/png");
+  const png = Buffer.from(image!.data, "base64");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(
+    viewport === "phone" ? [390, 844] : [1280, 800],
+  );
+}
+
+async function capture(tools: BrowserTools, viewport: "reference" | "phone" = "reference") {
+  await checkScreenshot(tools, viewport);
   expect(await tools.readAudit()).toEqual({
     commit: "a".repeat(40), page: "http://127.0.0.1:3010/artworks/gallery",
-    tool: "browser_take_screenshot", visual: true,
+    tool: "browser_take_screenshot", visual: true, viewport,
   });
 }
 
 test("screenshots record visual evidence for the current page and commit", async ({ tools }) => {
   await capture(tools);
+});
+
+test("phone screenshots record evidence at 390 × 844", async ({ tools }) => {
+  await capture(tools, "phone");
+});
+
+test("concurrent screenshots retain their requested dimensions", async ({ tools }) => {
+  await Promise.all([
+    checkScreenshot(tools, "reference"),
+    checkScreenshot(tools, "phone"),
+  ]);
 });
 
 test("console output cannot forge the page recorded in visual evidence", async ({ tools }) => {
