@@ -30,10 +30,12 @@ const response: VerificationResult = {
   ],
 };
 
+export const testModelUsage = { input_tokens: 5000, output_tokens: 100, cached_tokens: 0 } as const;
+
 /** Deterministic adapter for testing the full flow without an external model. */
 export function createTestModel(recordUsage?: RecordModelUsage): AiModel {
   return new AiModelAdapter(async (input) => {
-    await recordUsage?.({ input_tokens: 5000, output_tokens: 100, cached_tokens: 0 });
+    await recordUsage?.(testModelUsage);
     if (!input.draft) return JSON.stringify(response);
     const answers = input.answers ?? [];
     const vague =

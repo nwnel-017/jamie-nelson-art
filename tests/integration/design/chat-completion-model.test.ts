@@ -25,7 +25,8 @@ test("verification agent invokes the configured model with the existing prompt a
     {
       apiKey: "test-secret",
       model: "configured-model",
-      baseUrl: "https://model.example/v1/",
+      endpoint: new URL("https://model.example/v1/chat/completions"),
+      outputLimit: 512,
       accounting,
     },
     async (url, init) => {
@@ -40,6 +41,7 @@ test("verification agent invokes the configured model with the existing prompt a
       assert.ok(init?.signal);
       const body = JSON.parse(String(init?.body));
       assert.equal(body.model, "configured-model");
+      assert.equal(body.max_completion_tokens, 512);
       assert.deepEqual(body.response_format, { type: "json_object" });
       assert.deepEqual(body.messages, [
         { role: "system", content: VERIFICATION_SYSTEM_PROMPT },
@@ -84,24 +86,14 @@ test("verification agent invokes the configured model with the existing prompt a
   assert.equal(calls, 1);
 });
 
-test("missing configuration, provider failures, refusals and incomplete output produce safe errors", async () => {
+test("provider failures, refusals and incomplete output produce safe errors", async () => {
   const config = {
     apiKey: "test-secret",
     model: "configured-model",
-    baseUrl: "https://model.example/v1",
+    endpoint: new URL("https://model.example/v1/chat/completions"),
+    outputLimit: 512,
     accounting,
   };
-  for (const invalid of [
-    { ...config, apiKey: "" },
-    { ...config, model: "" },
-    { ...config, baseUrl: "http://model.example/v1" },
-  ]) {
-    assert.throws(
-      () => createChatCompletionModel(invalid),
-      (error: unknown) =>
-        error instanceof HandoffError && error.statusCode === 503,
-    );
-  }
   const input = {
     instructions: "Update the gallery.",
     changeOptions: ["existing_pages" as const],
@@ -154,7 +146,8 @@ test("injected role messages stay inside user data without changing the system p
     {
       apiKey: "test-secret",
       model: "configured-model",
-      baseUrl: "https://model.example/v1",
+      endpoint: new URL("https://model.example/v1/chat/completions"),
+      outputLimit: 512,
       accounting,
     },
     async (_url, init) => {

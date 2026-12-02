@@ -1,21 +1,38 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import { allowance, callBudgetRpc, budgetStop } from "@server/services/design-budget.service";
+import {
+  allowance,
+  budgetStop,
+  markBudgetUsageUncertain,
+  positiveTokenCount,
+  reserveBudget,
+  settleBudget,
+  stopBudget,
+} from "@server/services/design-budget.service";
 import type { AiModel, ModelUsage } from "./ai-model";
-import { chatCompletionOutputLimit } from "./chat-completion-limit";
 import { createChatCompletionModel } from "./chat-completion-model";
-import { createTestModel } from "./test-model";
+import { providerEndpoint } from "./provider-endpoint";
+import { createTestModel, testModelUsage } from "./test-model";
 
 export interface VerificationModelConfig {
   aiProvider: string;
-  aiApiKey: string;
-  aiModel: string;
-  aiBaseUrl: string;
+  aiApiKey?: string;
+  aiModel?: string;
+  providerBaseUrl?: string;
+  aiInputTokenBound?: string | number;
+  aiMaxOutputTokens?: string | number;
 }
 
-const requirementsModel = "gpt-4.1-2025-04-14";
-const openAiBaseUrl = "https://api.openai.com/v1";
+function chatConfig(config: VerificationModelConfig) {
+  const apiKey = config.aiApiKey?.trim();
+  const model = config.aiModel?.trim();
+  const endpoint = providerEndpoint(config.providerBaseUrl, "chat/completions");
+  const inputBound = positiveTokenCount(config.aiInputTokenBound);
+  const outputLimit = positiveTokenCount(config.aiMaxOutputTokens);
+  if (!apiKey || !model || !endpoint || !inputBound || !outputLimit) return;
+  return { apiKey, model, endpoint, inputBound, outputLimit };
+}
 
 export function createVerificationModel(
   config: VerificationModelConfig,
@@ -23,48 +40,46 @@ export function createVerificationModel(
   id: string,
   owner: string,
   stage: "analysis" | "clarification",
-  request: typeof fetch = fetch,
 ): AiModel {
-  const isTest = config.aiProvider === "test";
   return {
     async generate(input) {
-      const limit = allowance();
+      const isTest = config.aiProvider === "test";
+      const paid = config.aiProvider === "chat-completions" ? chatConfig(config) : undefined;
       const imageCount = (input.images?.length ?? 0) + Number(!!input.image);
-      const supported = isTest || (
-        config.aiProvider === "chat-completions" &&
-        config.aiModel === requirementsModel &&
-        config.aiBaseUrl.replace(/\/$/, "") === openAiBaseUrl &&
-        !!config.aiApiKey.trim()
-      );
-      if (!limit || !supported || imageCount > 1500) {
-        await callBudgetRpc(client, "stop_budget", { p_id: id, p_owner: owner, p_reason: !limit ? "invalid_configuration" : "unsupported_provider" });
+      if ((!isTest && !paid) || imageCount > 1500) {
+        await stopBudget(client, {
+          p_id: id,
+          p_owner: owner,
+          p_reason: "unsupported_provider",
+        });
         throw budgetStop();
       }
 
       const requestId = randomUUID();
-      const admitted = await callBudgetRpc(client, "reserve_budget", {
+      const inputBound = paid?.inputBound ?? testModelUsage.input_tokens;
+      const outputLimit = paid?.outputLimit ?? testModelUsage.output_tokens;
+      const admitted = await reserveBudget(client, {
         p_id: id,
         p_owner: owner,
-        p_allowance: limit,
-        p_image_count: imageCount,
+        p_allowance: allowance(),
+        p_input_bound: inputBound,
         p_request_id: requestId,
         p_stage: stage,
-        p_model: requirementsModel,
-        p_max_output_tokens: chatCompletionOutputLimit,
+        p_max_output_tokens: outputLimit,
         p_require_full_output: true,
       });
       if (admitted.state !== "reserved") throw budgetStop();
 
       async function uncertain(): Promise<never> {
-        await callBudgetRpc(client, "mark_budget_usage_uncertain", { p_id: id, p_owner: owner, p_request_id: requestId });
+        await markBudgetUsageUncertain(client, { p_id: id, p_owner: owner, p_request_id: requestId });
         throw budgetStop();
       }
 
-      if (admitted.max_output_tokens !== chatCompletionOutputLimit) return uncertain();
+      if (admitted.max_output_tokens !== outputLimit) return uncertain();
 
       let usageRecorded = false;
       async function recordUsage(usage: ModelUsage) {
-        const settled = await callBudgetRpc(client, "settle_budget", {
+        const settled = await settleBudget(client, {
           p_id: id,
           p_owner: owner,
           p_request_id: requestId,
@@ -77,14 +92,15 @@ export function createVerificationModel(
       }
 
       try {
-        const model = isTest
-          ? createTestModel(recordUsage)
-          : createChatCompletionModel({
-              apiKey: config.aiApiKey,
-              model: config.aiModel,
-              baseUrl: config.aiBaseUrl,
+        const model = paid
+          ? createChatCompletionModel({
+              apiKey: paid.apiKey,
+              model: paid.model,
+              endpoint: paid.endpoint,
+              outputLimit,
               accounting: { requestId, recordUsage },
-            }, request);
+            })
+          : createTestModel(recordUsage);
         const result = await model.generate(input);
         if (usageRecorded) return result;
       } catch (error) {

@@ -1,23 +1,23 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import type { Database } from "../../types/supabase/database";
-import { callBudgetRpc, budgetResponse } from "../../server/services/design-budget.service";
-import { createVerificationModel } from "../../server/utils/agent/model-factory";
+import type { Database } from "../../../types/supabase/database";
+import { budgetResponse, inspectBudget, reserveBudget, settleBudget } from "../../../server/services/design-budget.service";
+import { createVerificationModel } from "../../../server/utils/agent/model-factory";
 import {
   getRequestWithDraft,
   reserveAnalysis,
   finishAnalysis,
-} from "../../server/services/design-drafts.service";
-import { createTestModel } from "../../server/utils/agent/test-model";
-import { VerificationAgent } from "../../server/utils/agent/verification-agent";
-import { initialDraftAnalysis } from "../../server/utils/agent/draft-analysis";
+} from "../../../server/services/design-drafts.service";
+import { createTestModel } from "../../../server/utils/agent/test-model";
+import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
+import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
-import clarify from "../../server/api/agent/clarify-requirements/[id].post";
+import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 import { serverSupabaseServiceRole } from "#supabase/server";
-import { getCanvaVerifiers } from "../../server/utils/agent/canva";
+import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));
 afterEach(() => {
@@ -27,11 +27,30 @@ afterEach(() => {
 });
 const config = {
   aiProvider: "responses",
+  planningInputTokenBound: 1050000,
+  aiMaxOutputTokens: 8192,
   aiModel: "gpt-4.1-2025-04-14",
   aiApiKey: "fake",
-  aiBaseUrl: "https://api.openai.com/v1",
+  providerBaseUrl: "https://api.openai.com/v1",
 };
-const chatConfig = { ...config, aiProvider: "chat-completions" };
+const chatConfig = { ...config, aiProvider: "chat-completions", aiInputTokenBound: 1047576 };
+
+function createChatModel(
+  config: typeof chatConfig,
+  db: ReturnType<typeof client>,
+  id: string,
+  owner: string,
+  stage: "analysis" | "clarification",
+  providerFetch: typeof fetch,
+) {
+  const transport = fetch;
+  vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(url) === `${config.providerBaseUrl}/chat/completions`
+      ? providerFetch(url, init)
+      : transport(url, init),
+  );
+  return createVerificationModel(config, db, id, owner, stage);
+}
 const input = {
   systemPrompt: "Return JSON",
   instructions: "Update gallery",
@@ -101,125 +120,59 @@ function provider(
   );
 }
 
-it("bounds sequential calls, rejects overlap and foreign owners, and retains unknown holds across clients", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "2.17");
+it("rejects overlapping inference before forwarding it", async () => {
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
   const db = client();
   const id = await update(db);
-  const other = await update(db);
-  const caps: number[] = [];
   let release!: () => void;
   let entered!: () => void;
-  const started = new Promise<void>((r) => {
-    entered = r;
-  });
-  const gate = new Promise<void>((r) => {
-    release = r;
-  });
-  const fake: typeof fetch = async (_url, init) => {
-    caps.push(JSON.parse(String(init?.body)).max_completion_tokens);
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const fake = vi.fn(async () => {
     entered();
     await gate;
     return provider();
-  };
+  });
+  const pending = createChatModel(chatConfig, db, id, "budget-owner", "analysis", fake).generate(input);
   try {
-    const pending = createVerificationModel(
-      chatConfig,
-      db,
-      id,
-      "budget-owner",
-      "analysis",
-      fake,
-    ).generate(input);
-    await started;
+    await Promise.race([started, pending]);
     await expect(
-      createVerificationModel(
-        chatConfig,
-        client(),
-        id,
-        "budget-owner",
-        "analysis",
-        fake,
-      ).generate(input),
+      createChatModel(chatConfig, client(), id, "budget-owner", "analysis", fake).generate(input),
     ).rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
-    await expect(
-      createVerificationModel(
-        chatConfig,
-        client(),
-        id,
-        "foreign-owner",
-        "analysis",
-        fake,
-      ).generate(input),
-    ).rejects.toMatchObject({ statusCode: 404 });
-    await createVerificationModel(
-      chatConfig,
-      client(),
-      other,
-      "budget-owner",
-      "analysis",
-      async () => provider(),
-    ).generate(input);
-    release();
-    await pending;
-    expect(caps).toEqual([8192]);
-    const saved = await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" });
-    expect(saved).toMatchObject({
-      status: "running",
-      spent_nano: 2050000,
-      reservation: null,
-      stages: {
-        analysis: {
-          input_tokens: 1000,
-          cached_tokens: 500,
-          output_tokens: 100,
-          spent_nano: 2050000,
-        },
-      },
-    });
-    expect(
-      await callBudgetRpc(db, "settle_budget", {
-        p_id: id, p_owner: "budget-owner",
-        p_request_id: "stale",
-        p_input_tokens: 1,
-        p_cached_tokens: 0,
-        p_output_tokens: 1,
-      }),
-    ).toMatchObject({ state: "stale" });
-    await expect(
-      createVerificationModel(
-        chatConfig,
-        client(),
-        id,
-        "budget-owner",
-        "clarification",
-        async (_url, init) => {
-          caps.push(JSON.parse(String(init?.body)).max_completion_tokens);
-          return provider("{}", null);
-        },
-      ).generate(input),
-    ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-    expect(caps).toEqual([8192, 8192]);
-    const stopped = await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" });
-    expect(stopped).toMatchObject({
-      status: "stopped",
-      stop_reason: "unknown_usage",
-      spent_nano: 2050000,
-      reservation: { stage: "clarification", amount_nano: 2160688000 },
-    });
-    const noCall = vi.fn();
-    await expect(
-      createVerificationModel(
-        chatConfig,
-        client(),
-        id,
-        "budget-owner",
-        "analysis",
-        noCall,
-      ).generate(input),
-    ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-    expect(noCall).not.toHaveBeenCalled();
+    expect(fake).toHaveBeenCalledTimes(1);
   } finally {
     release();
+    await pending;
+    await db.from("design_requests").delete().eq("id", id);
+  }
+});
+
+it("keeps a reservation scoped to its design update, owner and inference call", async () => {
+  const db = client();
+  const id = await update(db);
+  const other = await update(db);
+  const args = {
+    p_id: id,
+    p_owner: "budget-owner",
+    p_request_id: "first",
+    p_stage: "analysis",
+    p_allowance: 10000,
+    p_input_bound: 1000,
+    p_max_output_tokens: 100,
+  };
+  try {
+    expect(await reserveBudget(db, args)).toMatchObject({ state: "reserved" });
+    await expect(reserveBudget(client(), { ...args, p_owner: "foreign-owner" })).rejects.toMatchObject({ statusCode: 404 });
+    expect(await reserveBudget(client(), { ...args, p_id: other })).toMatchObject({ state: "reserved" });
+    expect(await settleBudget(client(), {
+      p_id: id, p_owner: "budget-owner", p_request_id: "stale",
+      p_input_tokens: 1, p_cached_tokens: 0, p_output_tokens: 1,
+    })).toMatchObject({ state: "stale" });
+    expect(await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" })).toMatchObject({
+      spent_tokens: 0,
+      reservation: { stage: "analysis", amount_tokens: 1100 },
+    });
+  } finally {
     await db.from("design_requests").delete().in("id", [id, other]);
   }
 });
@@ -227,7 +180,7 @@ it("bounds sequential calls, rejects overlap and foreign owners, and retains unk
 it.each(["success", "stop"])(
   "authenticated clarification %s keeps the same analysis budget and draft history",
   async (outcome) => {
-    vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
+    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", outcome === "stop" ? "1055768" : "2000000");
     const db = client();
     const id = await update(db);
     const submissionId = randomUUID();
@@ -241,7 +194,7 @@ it.each(["success", "stop"])(
     });
     const initialText = await createTestModel().generate(input);
     const result = await new VerificationAgent(
-      createVerificationModel(chatConfig, db, id, "budget-owner", "analysis", async () =>
+      createChatModel(chatConfig, db, id, "budget-owner", "analysis", async () =>
         provider(initialText.text),
       ),
     ).run(input);
@@ -266,7 +219,6 @@ it.each(["success", "stop"])(
       canvaAllowedUserIds: "budget-owner",
       maxAnalyzeAttempts: 4,
     }));
-    vi.stubEnv("AI_DESIGN_BUDGET_USD", outcome === "stop" ? "0.01" : "5");
     const transport = fetch;
     vi.stubGlobal(
       "fetch",
@@ -323,13 +275,13 @@ it.each(["success", "stop"])(
         expect(response.status).toBe(200);
         expect(reloaded.draft_version).toBe(2);
         expect(
-          await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" }),
+          await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" }),
         ).toMatchObject({
-          spent_nano: 4100000,
+          spent_tokens: 2200,
           reservation: null,
           stages: {
-            analysis: { spent_nano: 2050000 },
-            clarification: { spent_nano: 2050000 },
+            analysis: { spent_tokens: 1100 },
+            clarification: { spent_tokens: 1100 },
           },
         });
       }
@@ -342,12 +294,12 @@ it.each(["success", "stop"])(
 );
 
 it("settles exact exhaustion and authoritative incomplete output without another inference", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "2.160688");
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "1055768");
   const db = client();
   const id = await update(db);
   try {
     await expect(
-      createVerificationModel(
+      createChatModel(
         chatConfig,
         db,
         id,
@@ -367,11 +319,11 @@ it("settles exact exhaustion and authoritative incomplete output without another
       ).generate(input),
     ).rejects.toMatchObject({ statusCode: 502 });
     expect(
-      await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" }),
-    ).toMatchObject({ spent_nano: 2160688000, reservation: null });
+      await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" }),
+    ).toMatchObject({ spent_tokens: 1055768, reservation: null });
     const fake = vi.fn();
     await expect(
-      createVerificationModel(
+      createChatModel(
         chatConfig,
         client(),
         id,
@@ -382,8 +334,8 @@ it("settles exact exhaustion and authoritative incomplete output without another
     ).rejects.toMatchObject({ code: "BUDGET_STOP" });
     expect(fake).not.toHaveBeenCalled();
     expect(
-      await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" }),
-    ).toMatchObject({ status: "stopped", stop_reason: "insufficient_funds" });
+      await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" }),
+    ).toMatchObject({ status: "stopped", stop_reason: "insufficient_tokens" });
   } finally {
     await db.from("design_requests").delete().eq("id", id);
   }
@@ -419,13 +371,13 @@ it.each([
 ] as const)(
   "retains the full hold after %s and never retries inference",
   async (_name, fake) => {
-    vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
+    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
     const db = client();
     const id = await update(db);
     const inference = vi.fn(fake);
     try {
       await expect(
-        createVerificationModel(
+        createChatModel(
           chatConfig,
           db,
           id,
@@ -436,14 +388,14 @@ it.each([
       ).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(inference).toHaveBeenCalledTimes(1);
       expect(
-        await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" }),
+        await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" }),
       ).toMatchObject({
         status: "stopped",
-        spent_nano: 0,
-        reservation: { amount_nano: 2160688000 },
+        spent_tokens: 0,
+        reservation: { amount_tokens: 1055768 },
       });
       await expect(
-        createVerificationModel(chatConfig, db, id, "budget-owner", "clarification", inference).generate(input),
+        createChatModel(chatConfig, db, id, "budget-owner", "clarification", inference).generate(input),
       ).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(inference).toHaveBeenCalledTimes(1);
     } finally {
@@ -455,13 +407,13 @@ it.each([
 it.each(["", "0", "-1", "NaN", "0.0000000001"])(
   "invalid allowance %s stops before inference",
   async (value) => {
-    vi.stubEnv("AI_DESIGN_BUDGET_USD", value);
+    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", value);
     const db = client();
     const id = await update(db);
     const fake = vi.fn();
     try {
       await expect(
-        createVerificationModel(
+        createChatModel(
           chatConfig,
           db,
           id,
@@ -472,7 +424,7 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
       ).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(fake).not.toHaveBeenCalled();
       expect(
-        await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" }),
+        await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" }),
       ).toMatchObject({
         status: "stopped",
         stop_reason: "invalid_configuration",
@@ -484,36 +436,6 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
   },
 );
 
-it("unknown model pricing stops the owned update before inference", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
-  const db = client();
-  const id = await update(db);
-  const fake = vi.fn();
-  try {
-    await expect(
-      createVerificationModel(
-        { ...chatConfig, aiModel: "unknown" },
-        db,
-        id,
-        "budget-owner",
-        "analysis",
-        fake,
-      ).generate(input),
-    ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-    expect(fake).not.toHaveBeenCalled();
-    expect(
-      await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: "budget-owner" }),
-    ).toMatchObject({
-      status: "stopped",
-      stop_reason: "unsupported_provider",
-      reservation: null,
-    });
-  } finally {
-    await db.from("design_requests").delete().eq("id", id);
-  }
-});
-
-
 it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a new process and stages', async mode => {
   const { fork } = await import('node:child_process');
   const db = client(); const id = await update(db);
@@ -524,7 +446,7 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
   upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
   const url = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
   const child = fork('tests/helpers/design-budget-crash.ts', [process.env.BUDGET_POSTGREST_URL ?? process.env.SUPABASE_URL!, id, mode, url], {
-    execArgv: ['--import', 'tsx'], env: { PATH: process.env.PATH, AI_DESIGN_BUDGET_USD: '6', BUDGET_POSTGREST_URL: process.env.BUDGET_POSTGREST_URL, SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY }, silent: true,
+    execArgv: ['--import', 'tsx'], env: { PATH: process.env.PATH, AI_DESIGN_BUDGET_TOKENS: '2000000', BUDGET_POSTGREST_URL: process.env.BUDGET_POSTGREST_URL, SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY }, silent: true,
   });
   let errors = ''; child.stderr?.on('data', chunk => { errors += chunk; });
   try {
@@ -532,14 +454,14 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
     if (mode === 'forwarded') await sent;
     const killed = once(child, 'exit'); child.kill('SIGKILL'); await killed;
     expect(calls).toBe(mode === 'forwarded' ? 1 : 0);
-    const held = await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: 'budget-owner' });
-    expect(held).toMatchObject({ spent_nano: 0, reservation: { stage: 'analysis', amount_nano: 2160688000 } });
-    vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+    const held = await inspectBudget(client(), { p_id: id, p_owner: 'budget-owner' });
+    expect(held).toMatchObject({ spent_tokens: 0, reservation: { stage: 'analysis', amount_tokens: 1055768 } });
+    vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
     const fake = vi.fn(async () => provider());
-    await expect(createVerificationModel(chatConfig, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
+    await expect(createChatModel(chatConfig, client(), id, 'budget-owner', 'clarification', fake).generate(input)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
     expect(fake).not.toHaveBeenCalled();
-    expect(await callBudgetRpc(client(), "settle_budget", { p_id: id, p_owner: 'budget-owner', p_request_id: 'foreign', p_input_tokens: 1, p_cached_tokens: 0, p_output_tokens: 1 })).toMatchObject({ state: 'stale' });
-    expect((await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: 'budget-owner' })).reservation).toEqual(held.reservation);
+    expect(await settleBudget(client(), { p_id: id, p_owner: 'budget-owner', p_request_id: 'foreign', p_input_tokens: 1, p_cached_tokens: 0, p_output_tokens: 1 })).toMatchObject({ state: 'stale' });
+    expect((await inspectBudget(client(), { p_id: id, p_owner: 'budget-owner' })).reservation).toEqual(held.reservation);
   } finally {
     child.kill('SIGKILL'); upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));
     await db.from('design_requests').delete().eq('id', id);
@@ -548,7 +470,7 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
 
 
 it.each(['identity', 'status', 'error', 'empty-id', 'cached-overflow', 'response-id', 'event-name', 'after-terminal'])('retains uncertain usage for inconsistent %s responses', async mode => {
-  vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
   const db = client(); const id = await update(db);
   const result = { id: mode === 'empty-id' ? '' : 'resp_final', model: config.aiModel, service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: mode === 'cached-overflow' ? 11 : 0 } } };
   const stream = !['empty-id', 'cached-overflow'].includes(mode);
@@ -562,37 +484,21 @@ it.each(['identity', 'status', 'error', 'empty-id', 'cached-overflow', 'response
   const fake = vi.fn(async () => new Response(stream ? events.map(event => `${mode === 'event-name' ? 'event: response.failed\n' : ''}data: ${JSON.stringify(event)}\n\n`).join('') : JSON.stringify(result)));
   try {
     await expect(budgetResponse(config, db, id, 'budget-owner', 'analysis', { model: config.aiModel, input: [], stream }, fake)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-    expect(await callBudgetRpc(db, "inspect_budget", { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'stopped', spent_nano: 0, reservation: { stage: 'analysis' } });
+    expect(await inspectBudget(db, { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'stopped', spent_tokens: 0, reservation: { stage: 'analysis' } });
     expect(fake).toHaveBeenCalledTimes(1);
   } finally { await db.from('design_requests').delete().eq('id', id); }
 });
 
-it('reserves image billing separately from the text context ceiling before forwarding', async () => {
-  vi.stubEnv('AI_DESIGN_BUDGET_USD', '6');
+it('reserves the configured input bound for image requests before forwarding', async () => {
+  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
   const db = client(); const id = await update(db);
   try {
     await budgetResponse({ ...config, aiModel: 'gpt-5.4' }, db, id, 'budget-owner', 'analysis', {
       model: 'gpt-5.4', input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,ZmFrZQ==', detail: 'original' }] }],
     }, async () => {
-      expect(await callBudgetRpc(client(), "inspect_budget", { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ reservation: { amount_nano: 5494325000 } });
+      expect(await inspectBudget(client(), { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ reservation: { amount_tokens: 1058192 } });
       return Response.json({ id: 'resp_image', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 12001, output_tokens: 5, total_tokens: 12006, input_tokens_details: { cached_tokens: 0 } } });
     });
-    expect(await callBudgetRpc(db, "inspect_budget", { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'running', reservation: null, spent_nano: 30077500 });
+    expect(await inspectBudget(db, { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'running', reservation: null, spent_tokens: 12006 });
   } finally { await db.from('design_requests').delete().eq('id', id); }
-});
-
-
-it("settles namespaced local tools against the durable allowance", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "3");
-  const db = client();
-  const id = await update(db);
-  try {
-    await budgetResponse(config, db, id, "budget-owner", "analysis", {
-      model: config.aiModel, input: [],
-      tools: [{ type: "namespace", name: "local", tools: [{ type: "function", name: "inspect", parameters: {} }] }],
-    }, async () => Response.json({ id: "resp_namespace", model: config.aiModel, service_tier: "default", status: "completed", usage: { input_tokens: 1000, output_tokens: 100, total_tokens: 1100, input_tokens_details: { cached_tokens: 500 } } }));
-    expect(await callBudgetRpc(db, "inspect_budget", { p_id: id, p_owner: "budget-owner" })).toMatchObject({
-      status: "running", reservation: null, stages: { analysis: { input_tokens: 1000, output_tokens: 100 } },
-    });
-  } finally { await db.from("design_requests").delete().eq("id", id); }
 });

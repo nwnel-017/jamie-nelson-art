@@ -8,10 +8,10 @@ import { getCanvaVerifiers } from "../../server/utils/agent/canva";
 
 export async function startRequirementsServer(
   output: string,
-  { provider = "chat-completions", allowance = "6" } = {},
+  { provider = "chat-completions", allowance = "2000000" } = {},
 ) {
-  const previousAllowance = process.env.AI_DESIGN_BUDGET_USD;
-  process.env.AI_DESIGN_BUDGET_USD = allowance;
+  const previousAllowance = process.env.AI_DESIGN_BUDGET_TOKENS;
+  process.env.AI_DESIGN_BUDGET_TOKENS = allowance;
   setResponses([]);
   const dispatches: Array<{ ref: string; inputs: Record<string, string> }> = [];
   const originalFetch = globalThis.fetch;
@@ -48,7 +48,9 @@ export async function startRequirementsServer(
       aiProvider: provider,
       aiModel: "gpt-4.1-2025-04-14",
       aiApiKey: "fake-only",
-      aiBaseUrl: "https://api.openai.com/v1",
+      aiInputTokenBound: 1050000,
+      aiMaxOutputTokens: 8192,
+      providerBaseUrl: "https://api.openai.com/v1",
       planningGithubToken: "test-token",
       planningRepository: "test/portfolio",
       planningRepositoryId: "123",
@@ -56,6 +58,7 @@ export async function startRequirementsServer(
       planningSourceRef: "master",
       planningBackendUrl: "https://portfolio.example",
       planningCodexModel: "test-model",
+      planningInputTokenBound: 1050000,
     }),
   });
   const verifiers = getCanvaVerifiers("requirements-e2e");
@@ -118,8 +121,8 @@ export async function startRequirementsServer(
     dispatches,
     async close() {
       globalThis.fetch = originalFetch;
-      if (previousAllowance === undefined) delete process.env.AI_DESIGN_BUDGET_USD;
-      else process.env.AI_DESIGN_BUDGET_USD = previousAllowance;
+      if (previousAllowance === undefined) delete process.env.AI_DESIGN_BUDGET_TOKENS;
+      else process.env.AI_DESIGN_BUDGET_TOKENS = previousAllowance;
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
