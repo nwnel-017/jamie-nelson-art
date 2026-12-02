@@ -11,7 +11,7 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
 import { downloadImage } from "../../../server/utils/agent/handoff/image";
 import gather from "../../../server/api/agent/gather-requirements/index.post";
-import { budgetAction } from "../../../server/services/design-budget.service";
+import { callBudgetRpc } from "../../../server/services/design-budget.service";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));
@@ -150,7 +150,7 @@ it("submits a design and clarifies it into a persisted ready plan", async () => 
         answers,
       },
     );
-    expect(await budgetAction(client, id, userId, "inspect")).toMatchObject({
+    expect(await callBudgetRpc(client, "inspect_budget", { p_id: id, p_owner: userId })).toMatchObject({
       reservation: null,
       stages: {
         analysis: { requests: 1, spent_nano: 10_800_000 },
