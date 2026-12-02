@@ -31,19 +31,21 @@ export async function gatherRequirements(
     changeOptions: handoff.changeOptions,
     image: Buffer.from(handoff.bytes).toString("base64"),
   });
-  const id = await log.step("persist-request-and-image", () =>
-    ensureDesignRequest(supabase, userId, handoff, hash),
-  );
-  const reservation = await log.step("reserve-analysis", () =>
-    reserveAnalysis(supabase, {
-      requestId: id,
-      userId,
-      submissionId: handoff.submissionId,
-      baseVersion: 0,
-      payloadHash: hash,
-      limit,
-    }),
-  );
+  log.start("persist-request-and-image");
+  const id = await ensureDesignRequest(supabase, userId, handoff, hash);
+  log.end("persist-request-and-image");
+
+  log.start("reserve-analysis");
+  const reservation = await reserveAnalysis(supabase, {
+    requestId: id,
+    userId,
+    submissionId: handoff.submissionId,
+    baseVersion: 0,
+    payloadHash: hash,
+    limit,
+  });
+  log.end("reserve-analysis");
+
   if (reservation.state === "completed") {
     return getRequestWithDraft(
       supabase,
@@ -54,23 +56,25 @@ export async function gatherRequirements(
     );
   }
   try {
-    const result = await log.step("model-generate-and-validate", () =>
-      new VerificationAgent(model).run({
-        instructions: handoff.instructions,
-        changeOptions: handoff.changeOptions,
-        image: { bytes: handoff.bytes, mimeType: "image/png" },
-      }),
-    );
-    return await log.step("save-and-load-draft", () =>
-      finishAnalysis(supabase, {
-        requestId: id,
-        userId,
-        submissionId: handoff.submissionId,
-        analysis: initialDraftAnalysis(result),
-        answers: [],
-        limit,
-      }),
-    );
+    log.start("model-generate-and-validate");
+    const result = await new VerificationAgent(model).run({
+      instructions: handoff.instructions,
+      changeOptions: handoff.changeOptions,
+      image: { bytes: handoff.bytes, mimeType: "image/png" },
+    });
+    log.end("model-generate-and-validate");
+
+    log.start("save-and-load-draft");
+    const draft = await finishAnalysis(supabase, {
+      requestId: id,
+      userId,
+      submissionId: handoff.submissionId,
+      analysis: initialDraftAnalysis(result),
+      answers: [],
+      limit,
+    });
+    log.end("save-and-load-draft");
+    return draft;
   } catch (error) {
     try {
       await failAnalysis(supabase, {
