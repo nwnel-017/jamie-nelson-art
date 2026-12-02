@@ -49,16 +49,21 @@ Repair handoffs do not send intermediate emails. Preview links can be sent while
 Vercel is still deploying. If no URL exists yet, Vercel's commit-status event retries
 notification when one becomes available.
 
-Each technical job stores its selected email and delivery time. The notification
-workflow reads and updates that state through an authenticated API, then sends
-through Resend with a stable idempotency key. Failed sends remain visible in the
-workflow and can be retried by rerunning it. Nothing merges automatically.
+Each technical job stores only its email delivery time (`emailed_at`). The
+notification workflow reads and records that timestamp through an authenticated
+API. Jobs already emailed are skipped. Otherwise the email is built from fixed
+templates and the current workflow result, sent through Resend with one stable
+idempotency key per job, and recorded only after Resend accepts it. Because the
+message is rebuilt on retry, a changed payload makes Resend reject the reused key,
+and the run fails visibly instead of sending a second email. Resend only
+deduplicates within its own window. Failed sends remain visible in the workflow and
+can be retried by rerunning it. Nothing merges automatically.
 
 Notifications require the workflow on the default branch, repository secrets
 `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `ADMIN_EMAIL`, and a preview URL
 reported through GitHub deployments. The existing `TECHNICAL_JOBS_BACKEND_URL`
 variable supplies the state API origin; GitHub OIDC authenticates requests, so no
-database credentials are added to GitHub. Apply the new email-state migration
+database credentials are added to GitHub. Apply the email-state migrations
 before enabling the updated notification workflow. `DESIGN_PREVIEW_ENVIRONMENT` defaults to
 `Preview`. Set `DESIGN_WORKFLOW_REF` to the backend's configured planning workflow
 branch if it differs from `master`.

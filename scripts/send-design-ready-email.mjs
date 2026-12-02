@@ -95,26 +95,24 @@ function readyContent(env, previewUrl) {
   };
 }
 
-// Save the entire message so configuration changes cannot alter a delivery retry.
+// Build the email from fixed templates and the current workflow result.
 export function createResultEmail(outcome, env, previewUrl) {
   if (!['ready', 'failure'].includes(outcome)) throw new Error('Invalid email outcome.');
   return {
-    outcome,
-    message: {
-      from: required(env, 'RESEND_FROM_EMAIL'),
-      to: [required(env, 'ADMIN_EMAIL')],
-      ...(outcome === 'ready'
-        ? readyContent(env, previewUrl)
-        : failureContent(required(env, 'DESIGN_JOB_ID'))),
-    },
+    from: required(env, 'RESEND_FROM_EMAIL'),
+    to: [required(env, 'ADMIN_EMAIL')],
+    ...(outcome === 'ready'
+      ? readyContent(env, previewUrl)
+      : failureContent(required(env, 'DESIGN_JOB_ID'))),
   };
 }
 
-export function sendSavedResultEmail(email, env, request = fetch, wait = delay) {
+// One key per job, so a retry after an unrecorded delivery is deduplicated by Resend.
+export function sendResultEmail(email, env, request = fetch, wait = delay) {
   const job = required(env, 'DESIGN_JOB_ID');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(job))
     throw new Error('Invalid technical job ID.');
-  return sendEmail(env, request, `design-result/${job}`, email.message, wait);
+  return sendEmail(env, request, `design-result/${job}`, email, wait);
 }
 
 async function sendEmail(env, request, key, content, wait = delay) {

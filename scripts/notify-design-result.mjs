@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   createResultEmail,
-  sendSavedResultEmail,
+  sendResultEmail,
   resolvePreviewUrl,
   PreviewDeploymentError,
 } from "./send-design-ready-email.mjs";
@@ -78,7 +78,7 @@ export async function notifyDesignResult(
   )
     throw new Error("Invalid email state backend.");
   let identity;
-  const emailState = async (action, email) => {
+  const emailState = async (action) => {
     if (!identity) {
       const url = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
       url.searchParams.set("audience", `${backend.origin}/design-result-email`);
@@ -105,7 +105,7 @@ export async function notifyDesignResult(
           Authorization: `Bearer ${identity}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ action, ...(email ? { email } : {}) }),
+        body: JSON.stringify({ action }),
       },
     );
     if (!response.ok)
@@ -114,24 +114,13 @@ export async function notifyDesignResult(
       );
     return response.json();
   };
-  const deliver = async (email, saved = false) => {
-    const state = saved
-      ? { result_email: email }
-      : await emailState("save", email);
-    if (state.email_sent_at) return null;
-    const result = await sendSavedResultEmail(
-      state.result_email,
-      mailEnv,
-      request,
-      wait,
-    );
+  const deliver = async (email) => {
+    const result = await sendResultEmail(email, mailEnv, request, wait);
+    // Record delivery only after Resend accepts the email.
     await emailState("sent");
     return result;
   };
-  // Restore the job's saved message before inspecting PR state that may have changed.
-  const previous = await emailState("read");
-  if (previous.email_sent_at) return null;
-  if (previous.result_email) return deliver(previous.result_email, true);
+  if ((await emailState("read")).emailed_at) return null;
   const fail = () => deliver(createResultEmail("failure", mailEnv));
   const { jobs } = await get(
     `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,

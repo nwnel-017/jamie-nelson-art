@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test.each(["read", "save", "sent"])(
+test.each(["read", "sent"])(
   "%s maps asynchronous database failures to the API error response",
   async (action) => {
     vi.stubGlobal("setHeader", setHeader);
@@ -40,21 +40,9 @@ test.each(["read", "save", "sent"])(
       },
     });
     vi.mocked(serverSupabaseServiceRole).mockReturnValue(client);
-    const email = {
-      outcome: "failure",
-      message: {
-        from: "updates@example.test",
-        to: ["admin@example.test"],
-        subject: "Failed",
-        text: "Contact developer",
-        html: "<p>Contact developer</p>",
-      },
-    };
     const req = new IncomingMessage(new Socket());
     req.headers = { "content-type": "application/json" };
-    req.push(
-      JSON.stringify({ action, ...(action === "save" ? { email } : {}) }),
-    );
+    req.push(JSON.stringify({ action }));
     req.push(null);
     const event = createEvent(req, new ServerResponse(req));
     event.context.params = { id: "12345678-1234-4234-8234-123456789abc" };
@@ -62,10 +50,8 @@ test.each(["read", "save", "sent"])(
       statusCode: 500,
       statusMessage:
         action === "read"
-          ? "Could not read the result email."
-          : action === "save"
-            ? "Could not save the result email."
-            : "Could not record email delivery.",
+          ? "Could not read email delivery."
+          : "Could not record email delivery.",
     });
   },
 );

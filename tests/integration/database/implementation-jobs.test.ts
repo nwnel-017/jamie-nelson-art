@@ -17,9 +17,8 @@ import {
   notifyPreviewStatus,
 } from "../../../scripts/notify-design-result.mjs";
 import {
-  getResultEmail,
-  saveResultEmail,
-  markResultEmailSent,
+  getEmailedAt,
+  markEmailed,
 } from "../../../server/services/design-result-email.service";
 import { randomUUID, createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
@@ -687,11 +686,9 @@ for (const outcome of ["ready", "failure"] as const) {
       if (url.hostname === "backend.example") {
         assert.equal(url.pathname, `/api/agent/technical-jobs/${jobId}/email`);
         const body = JSON.parse(String(options?.body));
-        if (body.action === "save")
-          return json(await saveResultEmail(client, jobId, body.email));
         if (body.action === "sent")
-          return json(await markResultEmailSent(client, jobId));
-        return json(await getResultEmail(client, jobId));
+          return json(await markEmailed(client, jobId));
+        return json(await getEmailedAt(client, jobId));
       }
       if (url.hostname === "api.resend.com") {
         emails.push(JSON.parse(String(options?.body)));
@@ -806,8 +803,8 @@ for (const outcome of ["ready", "failure"] as const) {
         assert.match(emails[0]!.text, /contact the developer/);
         assert.match(emails[0]!.text, new RegExp(jobId));
       }
-      const saved = await getResultEmail(client, jobId);
-      assert.ok(saved.email_sent_at);
+      const saved = await getEmailedAt(client, jobId);
+      assert.ok(saved.emailed_at);
       await notifyDesignResult(completedRun, notificationEnv, request);
       assert.equal(
         emails.length,

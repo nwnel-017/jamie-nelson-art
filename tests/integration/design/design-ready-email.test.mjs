@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import {
   resolvePreviewUrl,
   createResultEmail,
-  sendSavedResultEmail,
+  sendResultEmail,
 } from "../../../scripts/send-design-ready-email.mjs";
 const sendDesignReadyEmail = async (env, request) =>
-  sendSavedResultEmail(
+  sendResultEmail(
     createResultEmail("ready", env, await resolvePreviewUrl(env, request)),
     env,
     request,
   );
 const sendDesignFailureEmail = (env, request, wait) =>
-  sendSavedResultEmail(createResultEmail("failure", env), env, request, wait);
+  sendResultEmail(createResultEmail("failure", env), env, request, wait);
 
 const sha = "a".repeat(40);
 const env = {

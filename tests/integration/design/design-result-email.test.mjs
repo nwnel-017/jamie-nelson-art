@@ -29,8 +29,7 @@ const run = {
 const json = (value) => new Response(JSON.stringify(value));
 function createTransport(jobs, routes = {}) {
   const emails = [];
-  let resultEmail = null;
-  let sentAt = null;
+  let emailedAt = null;
 
   const request = async (url, options) => {
     const { origin, pathname } = new URL(url);
@@ -43,10 +42,9 @@ function createTransport(jobs, routes = {}) {
     if (origin === "https://oidc.example")
       return json({ value: "signed-notification-token" });
     if (origin === "https://backend.example") {
-      const body = JSON.parse(options.body);
-      if (body.action === "save" && !resultEmail) resultEmail = body.email;
-      if (body.action === "sent") sentAt = "2026-11-19T00:00:00Z";
-      return json({ result_email: resultEmail, email_sent_at: sentAt });
+      if (JSON.parse(options.body).action === "sent")
+        emailedAt ??= "2026-11-19T00:00:00Z";
+      return json({ emailed_at: emailedAt });
     }
     if (path === "actions/runs") return json({ workflow_runs: [] });
     if (path.endsWith("/jobs")) return json({ jobs });
@@ -241,24 +239,48 @@ test("a cancelled run with a successor sends no premature failure", async () => 
   );
   assert.equal(emails.length, 0);
 });
-test("a failed email send retries the recorded outcome with unchanged content", async () => {
+test("a retry after delivery was not recorded resends with the same idempotency key", async () => {
   const { emails, request } = verifiedTransport();
-  let failSend = true;
+  const keys = [];
+  let recordFails = true;
   const transport = async (url, options) => {
-    if (String(url).includes("api.resend.com") && failSend)
+    if (String(url).includes("api.resend.com"))
+      keys.push(options.headers["Idempotency-Key"]);
+    if (
+      recordFails &&
+      String(url).startsWith(env.TECHNICAL_JOBS_BACKEND_URL) &&
+      JSON.parse(options.body).action === "sent"
+    )
       return new Response("{}", { status: 503 });
-    if (String(url).includes("/pulls/") && !failSend)
-      throw new Error("PR changed");
     return request(url, options);
   };
   await assert.rejects(
     notifyDesignResult(verification, env, transport, async () => {}),
     /HTTP 503/,
   );
-  failSend = false;
+  recordFails = false;
   await notifyDesignResult(verification, env, transport, async () => {});
-  assert.equal(emails.length, 1);
-  assert.match(emails[0].text, /ready for approval/);
+  assert.deepEqual(keys, [`design-result/${job}`, `design-result/${job}`]);
+  await notifyDesignResult(verification, env, transport, async () => {});
+  assert.equal(emails.length, 2);
+});
+test("an idempotency conflict from a changed retry payload fails without recording delivery", async () => {
+  let recorded = false;
+  const { request } = createTransport([]);
+  await assert.rejects(
+    notifyDesignResult(run, env, async (url, options) => {
+      if (String(url).includes("api.resend.com"))
+        return new Response("{}", { status: 409 });
+      if (
+        String(url).startsWith(env.TECHNICAL_JOBS_BACKEND_URL) &&
+        JSON.parse(options.body).action === "sent"
+      )
+        recorded = true;
+      return request(url, options);
+    }),
+    /HTTP 409/,
+  );
+  assert.equal(recorded, false);
 });
 
 test("a preview status cannot select failure while verification is still active", async () => {
@@ -276,24 +298,24 @@ test("a preview status cannot select failure while verification is still active"
   assert.equal(emails.length, 0);
 });
 
-test("temporary PR and preview API errors leave notification retryable without saving failure", async () => {
+test("temporary PR and preview API errors leave notification retryable without recording delivery", async () => {
   for (const path of ["/pulls/17", "/deployments?"]) {
     const { emails, request } = verifiedTransport();
-    let saved = false;
+    let recorded = false;
     await assert.rejects(
       notifyDesignResult(verification, env, async (url, options) => {
         if (String(url).includes(path))
           return new Response("{}", { status: 503 });
         if (
           String(url).startsWith(env.TECHNICAL_JOBS_BACKEND_URL) &&
-          JSON.parse(options.body).action === "save"
+          JSON.parse(options.body).action === "sent"
         )
-          saved = true;
+          recorded = true;
         return request(url, options);
       }),
       /HTTP 503/,
     );
-    assert.equal(saved, false);
+    assert.equal(recorded, false);
     assert.equal(emails.length, 0);
   }
 });
