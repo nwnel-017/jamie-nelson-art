@@ -15,9 +15,9 @@ export type Database = {
   public: {
     Tables: {
       design_budgets: {
-        Row: { design_request_id: string; spent_nano: number; stages: Json; status: string; stop_reason: string | null; reservation: Json | null; worker: Json | null }
-        Insert: { design_request_id: string; spent_nano?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null; worker?: Json | null }
-        Update: { spent_nano?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null; worker?: Json | null }
+        Row: { design_request_id: string; allowance_tokens: number | null; spent_tokens: number; stages: Json; status: string; stop_reason: string | null; reservation: Json | null; worker: Json | null }
+        Insert: { design_request_id: string; allowance_tokens?: number | null; spent_tokens?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null; worker?: Json | null }
+        Update: { allowance_tokens?: number | null; spent_tokens?: number; stages?: Json; status?: string; stop_reason?: string | null; reservation?: Json | null; worker?: Json | null }
         Relationships: [{ foreignKeyName: "design_budgets_design_request_id_fkey"; columns: ["design_request_id"]; isOneToOne: true; referencedRelation: "design_requests"; referencedColumns: ["id"] }]
       }
 
@@ -423,13 +423,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      authorize_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string; p_run_id: string; p_stage: string; p_head: string; p_allowance: number; p_model?: string }; Returns: Json }
-      check_budget_for_dispatch: { Args: { p_id: string; p_owner: string; p_allowance: number; p_model?: string }; Returns: Json }
+      authorize_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string; p_run_id: string; p_stage: string; p_head: string; p_allowance: number; p_input_bound: number }; Returns: Json }
+      check_budget_for_dispatch: { Args: { p_id: string; p_owner: string; p_allowance: number; p_input_bound: number }; Returns: Json }
       complete_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
       inspect_budget: { Args: { p_id: string; p_owner: string }; Returns: Json }
       inspect_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
       mark_budget_usage_uncertain: { Args: { p_id: string; p_owner: string; p_request_id: string }; Returns: Json }
-      reserve_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_stage: string; p_allowance: number; p_model?: string; p_image_count?: number; p_max_output_tokens?: number; p_require_full_output?: boolean; p_worker_scope?: string }; Returns: Json }
+      reserve_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_stage: string; p_allowance: number; p_input_bound: number; p_max_output_tokens: number; p_require_full_output?: boolean; p_worker_scope?: string }; Returns: Json }
       settle_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_input_tokens: number; p_cached_tokens: number; p_output_tokens: number }; Returns: Json }
       stop_budget: { Args: { p_id: string; p_owner: string; p_reason: string }; Returns: Json }
       reconcile_technical_design_run: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: undefined }

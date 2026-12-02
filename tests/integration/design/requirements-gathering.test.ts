@@ -173,20 +173,21 @@ test("gathering uploads and reserves before analysis, saves a draft, and replays
   const handoff = gatherInput();
   const options = {
     limit: 4,
-    model: {
+    createModel: (id: string) => ({
       generate: async (
         input: Parameters<
           import("../../../server/utils/agent/ai-model").AiModel["generate"]
         >[0],
       ) => {
         calls.push("generate");
+        assert.equal(id, handoff.submissionId);
         assert.equal(input.systemPrompt, VERIFICATION_SYSTEM_PROMPT);
         assert.equal(input.instructions, handoff.instructions);
         assert.deepEqual(input.changeOptions, handoff.changeOptions);
         assert.equal(input.image!.bytes, png);
         return { text: JSON.stringify(verification) };
       },
-    },
+    }),
   };
   const saved = await gatherRequirements(client, "owner", handoff, options);
   assert.deepEqual(calls, [
@@ -223,10 +224,10 @@ test("a failed initial insert prevents analysis and removes the unreferenced ima
   await assert.rejects(
     gatherRequirements(client, "owner", gatherInput(), {
       limit: 4,
-      model: {
+      createModel: () => ({
         generate: async () =>
           assert.fail("Must persist before invoking the model"),
-      },
+      }),
     }),
     status(500),
   );
@@ -244,7 +245,7 @@ test("model failures and malformed output retain the request and image and mark 
     await assert.rejects(
       gatherRequirements(client, "owner", gatherInput(), {
         limit: 4,
-        model: {
+        createModel: () => ({
           generate: async () => {
             assert.deepEqual(calls, [
               "upload",
@@ -254,7 +255,7 @@ test("model failures and malformed output retain the request and image and mark 
             if (text === undefined) throw new Error("provider secret");
             return { text };
           },
-        },
+        }),
       }),
       (error: unknown) =>
         error instanceof HandoffError &&
@@ -276,7 +277,7 @@ test("a failed draft save retains the request and image and records analysis fai
   await assert.rejects(
     gatherRequirements(client, "owner", gatherInput(), {
       limit: 4,
-      model: { generate: async () => ({ text: JSON.stringify(verification) }) },
+      createModel: () => ({ generate: async () => ({ text: JSON.stringify(verification) }) }),
     }),
     status(500),
   );
@@ -294,10 +295,10 @@ test("upload failures prevent inserting a design request", async () => {
   await assert.rejects(
     gatherRequirements(client, "owner", gatherInput(), {
       limit: 4,
-      model: {
+      createModel: () => ({
         generate: async () =>
           assert.fail("Must not analyze without an uploaded image"),
-      },
+      }),
     }),
     status(502),
   );
@@ -307,7 +308,7 @@ test("upload failures prevent inserting a design request", async () => {
 test("the test model runs through gathering and saves its clarification questions", async () => {
   const { client, calls } = gatherDatabase();
   const result = await gatherRequirements(client, "owner", gatherInput(), {
-    model: createTestModel(),
+    createModel: () => createTestModel(),
     limit: 4,
   });
   assert.deepEqual(calls, [
@@ -324,7 +325,7 @@ test("gathering deduplicates image questions while preserving their upload type"
   const { client } = gatherDatabase();
   const saved = await gatherRequirements(client, "owner", gatherInput(), {
     limit: 4,
-    model: {
+    createModel: () => ({
       generate: async () => ({
         text: JSON.stringify({
           ...verification,
@@ -334,7 +335,7 @@ test("gathering deduplicates image questions while preserving their upload type"
           ],
         }),
       }),
-    },
+    }),
   });
   assert.equal(saved.draft?.clarifying_questions.length, 1);
   assert.equal(saved.draft?.clarifying_questions[0]?.type, "image");

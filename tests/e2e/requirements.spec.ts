@@ -543,7 +543,7 @@ test("repeated clarification exhausts the analysis budget and disables further s
 });
 
 test.describe("test model budget", () => {
-  test.use({ model: { provider: "test", allowance: "2.164" } });
+  test.use({ model: { provider: "test", allowance: "6000" } });
 
   test("budget exhaustion preserves the draft and remains stopped after reload", async ({ page, app }) => {
     const request = await submitDesign(page);
