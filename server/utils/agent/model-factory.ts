@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import { allowance, callBudgetRpc, budgetStop } from "@server/services/design-budget.service";
+import { allowance, budgetAction, budgetStop } from "@server/services/design-budget.service";
 import type { AiModel, ModelUsage } from "./ai-model";
 import { chatCompletionOutputLimit } from "./chat-completion-limit";
 import { createChatCompletionModel } from "./chat-completion-model";
@@ -37,26 +37,26 @@ export function createVerificationModel(
         !!config.aiApiKey.trim()
       );
       if (!limit || !supported || imageCount > 1500) {
-        await callBudgetRpc(client, "stop_budget", { p_id: id, p_owner: owner, p_reason: !limit ? "invalid_configuration" : "unsupported_provider" });
+        await budgetAction(client, id, owner, "stop", {
+          reason: !limit ? "invalid_configuration" : "unsupported_provider",
+        });
         throw budgetStop();
       }
 
       const requestId = randomUUID();
-      const admitted = await callBudgetRpc(client, "reserve_budget", {
-        p_id: id,
-        p_owner: owner,
-        p_allowance: limit,
-        p_image_count: imageCount,
-        p_request_id: requestId,
-        p_stage: stage,
-        p_model: requirementsModel,
-        p_max_output_tokens: chatCompletionOutputLimit,
-        p_require_full_output: true,
+      const admitted = await budgetAction(client, id, owner, "reserve", {
+        allowance: limit,
+        image_count: imageCount,
+        request_id: requestId,
+        stage,
+        model: requirementsModel,
+        max_output_tokens: chatCompletionOutputLimit,
+        require_full_output: true,
       });
       if (admitted.state !== "reserved") throw budgetStop();
 
       async function uncertain(): Promise<never> {
-        await callBudgetRpc(client, "mark_budget_usage_uncertain", { p_id: id, p_owner: owner, p_request_id: requestId });
+        await budgetAction(client, id, owner, "uncertain", { request_id: requestId });
         throw budgetStop();
       }
 
@@ -64,14 +64,7 @@ export function createVerificationModel(
 
       let usageRecorded = false;
       async function recordUsage(usage: ModelUsage) {
-        const settled = await callBudgetRpc(client, "settle_budget", {
-          p_id: id,
-          p_owner: owner,
-          p_request_id: requestId,
-          p_input_tokens: usage.input_tokens,
-          p_cached_tokens: usage.cached_tokens,
-          p_output_tokens: usage.output_tokens,
-        });
+        const settled = await budgetAction(client, id, owner, "settle", { request_id: requestId, ...usage });
         usageRecorded = true;
         if (settled.state !== "settled") throw budgetStop();
       }

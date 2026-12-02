@@ -2,7 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import { HandoffError } from "@server/utils/agent/errors";
-import { callBudgetRpc, budgetStop, allowance } from "./design-budget.service";
+import { budgetAction, budgetStop, allowance } from "./design-budget.service";
 import type { PlanningRun } from "./technical-design-jobs.service";
 
 function signingKey() {
@@ -18,14 +18,14 @@ export async function workerBudget(client: SupabaseClient<Database>, jobId: stri
   const { data: update } = await client.from("design_requests").select("canva_user_id").eq("id", job.design_request_id).single();
   if (!update?.canva_user_id) throw budgetStop();
   const owner = update.canva_user_id;
-  const budget = await callBudgetRpc(client, "inspect_budget", { p_id: job.design_request_id, p_owner: owner });
+  const budget = await budgetAction(client, job.design_request_id, owner, "inspect");
   if (!completion && !admission && budget.status === "running" && budget.reservation)
     throw new HandoffError(409, "An implementation call is already active.", "BUDGET_IN_PROGRESS");
   if (budget.status !== "running" || (!admission && budget.reservation) || (completion && !(budget.stages as Record<string, unknown> | undefined)?.implementation)) {
     // Unresolved usage must never be interpreted as successful completion.
     if (budget.reservation && typeof budget.reservation === "object" && !Array.isArray(budget.reservation))
-      await callBudgetRpc(client, "mark_budget_usage_uncertain", { p_id: job.design_request_id, p_owner: owner, p_request_id: typeof budget.reservation.request_id === "string" ? budget.reservation.request_id : "" });
-    else if (budget.status === "running") await callBudgetRpc(client, "stop_budget", { p_id: job.design_request_id, p_owner: owner, p_reason: "missing_implementation_usage" });
+      await budgetAction(client, job.design_request_id, owner, "uncertain", { request_id: budget.reservation.request_id });
+    else if (budget.status === "running") await budgetAction(client, job.design_request_id, owner, "stop", { reason: "missing_implementation_usage" });
     throw budgetStop();
   }
   return { job, owner, budget };
@@ -61,13 +61,9 @@ export async function verificationBudget(client: SupabaseClient<Database>, jobId
   const { data: update } = await client.from("design_requests").select("canva_user_id").eq("id", job.design_request_id).single();
   if (!update?.canva_user_id) throw budgetStop();
   const owner = update.canva_user_id;
-  const scopeArgs = { p_id: job.design_request_id, p_owner: owner, p_scope: verificationScope(run) };
-  const budget = action === "authorize"
-    ? await callBudgetRpc(client, "authorize_budget_worker", {
-        ...scopeArgs, p_allowance: allowance(), p_model: job.model,
-        p_run_id: run.runId, p_stage: run.stage, p_head: run.head,
-      })
-    : await callBudgetRpc(client, action === "complete" ? "complete_budget_worker" : "inspect_budget_worker", scopeArgs);
+  const budget = await budgetAction(client, job.design_request_id, owner, `worker_${action}`, {
+    allowance: allowance(), model: job.model, scope: verificationScope(run), run_id: run.runId, stage: run.stage, head: run.head,
+  });
   if (budget.state === "conflict") throw new HandoffError(409, "Another verification stage owns this update.");
   if (budget.status !== "running") throw budgetStop();
   const scope = budget.worker as { complete?: boolean } | undefined;

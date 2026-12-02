@@ -2,7 +2,7 @@
 
 ## Behavior and configuration
 
-- Implementation uses `budgetResponse` for the provider call and settlement. Analysis and clarification enforce the budget through the shared model factory. Named budget RPCs use a single `design_budgets` row as the accounting authority.
+- Analysis, clarification and Implementation now use `budgetResponse` for the actual provider send, output cap and settlement. The existing `design_budget_action` function and single `design_budgets` row remain the accounting authority.
 - Each implementation job resolves its immutable `design_request_id`. Workflow reruns cannot claim another attempt; authorization and completion never create a new update identity or allowance.
 - Set server-only `AI_DESIGN_WORKER_SECRET` to a random secret of at least 32 characters. Keep it and `NUXT_AI_API_KEY` on the backend. Existing `AI_DESIGN_BUDGET_USD` configuration still applies.
 - Configure `NUXT_PLANNING_CODEX_MODEL=gpt-5.4` or its reviewed snapshot `gpt-5.4-2026-03-05`. Other configured Codex models stop before forwarding; there is no GPT-4.1 fallback. Analysis retains its GPT-4.1 profile.
