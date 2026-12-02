@@ -44,23 +44,21 @@ const years: YearListing[] = [
         heading: "Solo exhibitions:",
         entries: [
           {
-            upcoming: true,
             title: "Always Connected",
             details: "National Gallery of Zimbabwe in Bulwayo",
             startDate: { day: 15, month: 12, year: 2026 },
             endDate: { day: 23, month: 12, year: 2026 },
-          },
-          {
-            upcoming: true,
-            title: "Making Means",
-            details: "Making Means website",
-            startDate: { day: 1, month: 10, year: 2026 },
           },
         ],
       },
       {
         heading: "Group exhibitions:",
         entries: [
+          {
+            title: "Making Means",
+            details: "Making Means website",
+            startDate: { day: 1, month: 10, year: 2026 },
+          },
           {
             title: "Tambien somos la Liga",
             details: "Liga de Arte de San Juan, Puerto Rico",
