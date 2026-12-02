@@ -1,5 +1,7 @@
 # Independent review round 1 response
 
+This record describes the original monetary implementation and its historical verification. The current implementation uses a token allowance and provider-specific configuration. See [budget behavior](design-budget-analysis.md) and [hosted acceptance](design-budget-enforcement.md).
+
 ## Hosted browser startup correction
 
 - Run `46416337541` retained the missing diagnostics: the fixture app returned HTTP 200, while Chromium exited with `chrome_crashpad_handler: --database is required` and both debugger ports refused connections. All six scenarios stopped before agent execution.
@@ -41,7 +43,7 @@ Primary sources reviewed 2026-11-30:
 - `npm run check` passed (root ESLint and Nuxt typecheck).
 - `npm test` passed: 130 tests.
 - `npm run build` passed. Existing missing Supabase config and build warnings remain.
-- PostgREST: `BUDGET_POSTGREST_URL=http://127.0.0.1:55446 BUDGET_CLI_PROXY=/tmp/design-budget-spike-bin/codex-responses-api-proxy-aarch64-apple-darwin npm run test:integration -- tests/integration/design-budget.test.ts tests/integration/technical-design-jobs.integration.test.ts` passed: 54 tests, including real CLI/proxy 0.169.0, compaction and stream retry cases.
+- PostgREST: `BUDGET_POSTGREST_URL=http://127.0.0.1:55446 BUDGET_CLI_PROXY=/path/to/0.169.0/proxy npm run test:integration -- tests/integration/database/design-budget.test.ts tests/integration/database/implementation-jobs.test.ts` passed: 54 tests, including real CLI/proxy 0.169.0, compaction and stream retry cases.
 - Supabase: `SUPABASE_URL=<isolated-local> SUPABASE_SERVICE_ROLE_KEY=<local-test-key> BUDGET_CLI_PROXY=<pinned-local-proxy> npm run test:integration` passed: 58 tests, all four integration files.
 - `TEST_SUPABASE_URL=<isolated-local> TEST_SUPABASE_ANON_KEY=<local-test-key> TEST_SUPABASE_SERVICE_KEY=<local-test-key> npm run test:rls` passed: 25 tests.
 - `SUPABASE_URL=<isolated-local> SUPABASE_SERVICE_ROLE_KEY=<local-test-key> npm run test:requirements:e2e` passed: 6 Chromium tests. No skipped browser assertions.

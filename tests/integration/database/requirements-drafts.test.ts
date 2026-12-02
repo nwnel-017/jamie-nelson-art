@@ -440,14 +440,14 @@ test("initial POST retries are idempotent and concurrent calls cannot double-ana
     error: null,
   }));
   const deps = {
-    model: {
+    createModel: () => ({
       generate: async () => {
         modelCalls++;
         entered();
         await release;
         return { text: JSON.stringify(ready) };
       },
-    },
+    }),
     limit: 1,
   };
   const input = {

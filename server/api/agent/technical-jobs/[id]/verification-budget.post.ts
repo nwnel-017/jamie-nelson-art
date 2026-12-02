@@ -6,7 +6,7 @@ import { requireDesignRequestId } from "@server/utils/agent/request-id";
 import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
 import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
 import { readAgentBody } from "@server/utils/agent/read-body";
-import { callBudgetRpc, budgetStop, allowance } from "@server/services/design-budget.service";
+import { checkBudgetForDispatch, budgetStop, allowance, positiveTokenCount } from "@server/services/design-budget.service";
 import { authorizeVerification, verificationBudget } from "@server/services/design-worker-budget.service";
 
 const schema = z.object({
@@ -18,7 +18,8 @@ const schema = z.object({
 export default defineEventHandler(async (event) => {
   try {
     setHeader(event, "cache-control", "no-store");
-    const config = readPlanningConfig(useRuntimeConfig(event));
+    const runtime = useRuntimeConfig(event);
+    const config = readPlanningConfig(runtime);
     const identity = await requireGitHubWorker(event, config, "verification");
     const id = requireDesignRequestId(event);
     const parsed = schema.safeParse(await readAgentBody(event, 2048, "Invalid verification budget action."));
@@ -33,10 +34,10 @@ export default defineEventHandler(async (event) => {
     if (!job || pr?.state !== "open" || pr.head?.sha !== scope.head || pr.head?.ref !== `agent/design-${job.design_request_id}` || pr.head?.repo?.full_name !== config.repository)
       throw new HandoffError(403, "Verification must match the current design pull request.");
     const run = { ...identity, ...scope };
-    if (action === "authorize") return await authorizeVerification(client, id, run);
+    if (action === "authorize") return await authorizeVerification(client, id, run, positiveTokenCount(runtime.planningInputTokenBound));
     const verified = await verificationBudget(client, id, run, "complete");
     if (action === "dispatch") {
-      const budget = await callBudgetRpc(client, "check_budget_for_dispatch", { p_id: verified.job.design_request_id, p_owner: verified.owner, p_allowance: allowance(), p_model: verified.job.model });
+      const budget = await checkBudgetForDispatch(client, { p_id: verified.job.design_request_id, p_owner: verified.owner, p_allowance: allowance(), p_input_bound: positiveTokenCount(runtime.planningInputTokenBound) });
       if (budget.status !== "running") throw budgetStop();
     }
     return { success: true };

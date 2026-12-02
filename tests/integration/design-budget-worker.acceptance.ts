@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createApp, createRouter, toNodeListener, defineEventHandler } from 'h3';
 import { serverSupabaseServiceRole } from '#supabase/server';
 import responses from '../../server/api/agent/technical-jobs/[id]/responses.post';
-import { callBudgetRpc } from '../../server/services/design-budget.service';
+import { inspectBudget } from '../../server/services/design-budget.service';
 import { createVerificationModel } from '../../server/utils/agent/model-factory';
 import { reserveAnalysis, finishAnalysis } from '../../server/services/design-drafts.service';
 import { reserveTechnicalDesignJob, claimTechnicalDesignJob } from '../../server/services/technical-design-jobs.service';
@@ -20,9 +20,9 @@ it('actual Action tools and browser share the inherited application balance', as
   expect(['127.0.0.1', 'localhost']).toContain(new URL(url).hostname);
   const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!);
   const id = randomUUID(); const owner = 'budget-acceptance';
-  const analysisConfig = { aiProvider: 'chat-completions', aiModel: 'gpt-4.1-2025-04-14', aiApiKey: 'fake-host-only', aiBaseUrl: 'https://api.openai.com/v1' };
-  const config = { aiProvider: 'responses', aiModel: 'gpt-5.4', aiApiKey: 'fake-host-only', aiBaseUrl: 'https://api.openai.com/v1' };
-  vi.stubEnv('AI_DESIGN_BUDGET_USD', '8');
+  const analysisConfig = { aiProvider: 'chat-completions', aiInputTokenBound: 1047576, aiMaxOutputTokens: 8192, aiModel: 'gpt-4.1-2025-04-14', aiApiKey: 'fake-host-only', providerBaseUrl: 'https://api.openai.com/v1' };
+  const config = { aiProvider: 'responses', planningInputTokenBound: 1050000, aiMaxOutputTokens: 8192, aiModel: 'gpt-5.4', aiApiKey: 'fake-host-only', providerBaseUrl: 'https://api.openai.com/v1' };
+  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
   vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'fake-worker-secret-only-for-disposable-acceptance');
   vi.stubGlobal('useRuntimeConfig', () => config);
   vi.stubGlobal('setHeader', () => {});
@@ -79,7 +79,7 @@ it('actual Action tools and browser share the inherited application balance', as
     const baseline = async () => {
       expect(denied).toBe(0); expect(probe).toBe(true); expect(browser).toBe(true); expect(deniedTool).toBe(true); expect(kinds).toContain('compaction'); expect(calls).toBeGreaterThanOrEqual(3);
       await workerBudget(db, job.id, run, true);
-      const balance = await callBudgetRpc(db, "inspect_budget", { p_id: id, p_owner: owner });
+      const balance = await inspectBudget(db, { p_id: id, p_owner: owner });
       expect(balance).toMatchObject({ status: 'running', reservation: null, stages: { analysis: { input_tokens: 10 }, clarification: { input_tokens: 10 }, implementation: { input_tokens: expect.any(Number) } } });
       return balance;
     };

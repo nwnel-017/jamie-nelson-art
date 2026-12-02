@@ -11,7 +11,7 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
 import { downloadImage } from "../../../server/utils/agent/handoff/image";
 import gather from "../../../server/api/agent/gather-requirements/index.post";
-import { callBudgetRpc } from "../../../server/services/design-budget.service";
+import { inspectBudget } from "../../../server/services/design-budget.service";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));
@@ -62,10 +62,9 @@ it("submits a design and clarifies it into a persisted ready plan", async () => 
     aiProvider: "test",
     aiModel: "",
     aiApiKey: "",
-    aiBaseUrl: "",
     maxAnalyzeAttempts: 4,
   }));
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
   const transport = fetch;
   vi.stubGlobal("fetch", async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const target = url instanceof Request ? url.url : String(url);
@@ -150,13 +149,13 @@ it("submits a design and clarifies it into a persisted ready plan", async () => 
         answers,
       },
     );
-    expect(await callBudgetRpc(client, "inspect_budget", { p_id: id, p_owner: userId })).toMatchObject({
+    expect(await inspectBudget(client, { p_id: id, p_owner: userId })).toMatchObject({
       reservation: null,
       stages: {
-        analysis: { requests: 1, spent_nano: 10_800_000 },
-        clarification: { requests: 1, spent_nano: 10_800_000 },
+        analysis: { requests: 1, spent_tokens: 5100 },
+        clarification: { requests: 1, spent_tokens: 5100 },
       },
-      spent_nano: 21_600_000,
+      spent_tokens: 10200,
     });
     expect(final.ready).toBe(true);
     expect(final.draft_version).toBe(2);
