@@ -21,10 +21,10 @@ export async function gatherRequirements(
   userId: string,
   handoff: ValidatedHandoff & { submissionId: string },
   {
-    model,
+    createModel,
     limit,
     log = createFlowLog("gather-analysis"),
-  }: { model: AiModel | ((id: string) => AiModel); limit: number; log?: ReturnType<typeof createFlowLog> },
+  }: { createModel: (id: string) => AiModel; limit: number; log?: ReturnType<typeof createFlowLog> },
 ) {
   const hash = submissionHash({
     instructions: handoff.instructions,
@@ -55,7 +55,7 @@ export async function gatherRequirements(
   }
   try {
     const result = await log.step("model-generate-and-validate", () =>
-      new VerificationAgent(typeof model === "function" ? model(id) : model).run({
+      new VerificationAgent(createModel(id)).run({
         instructions: handoff.instructions,
         changeOptions: handoff.changeOptions,
         image: { bytes: handoff.bytes, mimeType: "image/png" },

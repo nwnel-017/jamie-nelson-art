@@ -18,6 +18,6 @@ export default defineEventHandler(async (event) => {
     const { job, owner } = await workerBudget(client, id, run, false, true);
     const body = await readAgentBody(event, 16 * 1024 * 1024, "Implementation request too large.") as Record<string, unknown>;
     const config = useRuntimeConfig(event);
-    return await budgetResponse({ aiProvider: "responses", aiModel: job.model, aiApiKey: config.aiApiKey, aiBaseUrl: config.aiBaseUrl }, client, job.design_request_id, owner, "implementation", body);
+    return await budgetResponse({ aiProvider: "responses", aiModel: job.model, aiApiKey: config.aiApiKey, providerBaseUrl: config.providerBaseUrl, planningInputTokenBound: config.planningInputTokenBound, aiMaxOutputTokens: config.aiMaxOutputTokens }, client, job.design_request_id, owner, "implementation", body);
   } catch (error) { throw agentRequestError(error, "Implementation inference stopped."); }
 });

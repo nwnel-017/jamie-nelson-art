@@ -45,8 +45,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 // Successful handoff fixtures must include authoritative implementation usage.
 async function settleImplementation(client: ReturnType<typeof localClient>, id: string, owner: string) {
   const { budgetResponse } = await import("../../../server/services/design-budget.service");
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "6");
-  await budgetResponse({ aiProvider: "responses", aiModel: "gpt-5.4", aiBaseUrl: "https://api.openai.com/v1", aiApiKey: "fake" }, client, id, owner, "implementation", { model: "gpt-5.4", input: [] }, async () => new Response(JSON.stringify({
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
+  await budgetResponse({ aiProvider: "responses", planningInputTokenBound: 1050000, aiMaxOutputTokens: 8192, aiModel: "gpt-5.4", providerBaseUrl: "https://api.openai.com/v1", aiApiKey: "fake" }, client, id, owner, "implementation", { model: "gpt-5.4", input: [] }, async () => new Response(JSON.stringify({
     id: "resp_fixture", model: "gpt-5.4", service_tier: "default", status: "completed",
     usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } },
   })));

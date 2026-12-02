@@ -1,12 +1,13 @@
-import { chatCompletionOutputLimit } from "./chat-completion-limit";
 import { z } from "zod";
 import { AiModelAdapter, type AiModel, type RecordModelUsage } from "./ai-model";
 import { HandoffError } from "./errors";
+import { matchesResponseModel } from "./provider-endpoint";
 
 interface ChatCompletionConfig {
   apiKey: string;
   model: string;
-  baseUrl: string;
+  endpoint: URL;
+  outputLimit: number;
   accounting: { requestId: string; recordUsage: RecordModelUsage };
 }
 
@@ -45,30 +46,11 @@ export function createChatCompletionModel(
   config: ChatCompletionConfig,
   request: typeof fetch = fetch,
 ): AiModel {
-  if (!config.apiKey.trim() || !config.model.trim())
-    throw new HandoffError(
-      503,
-      "Configure the AI API key and model before verifying designs.",
-    );
-  let endpoint: URL;
-  try {
-    endpoint = new URL(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`);
-    if (
-      endpoint.protocol !== "https:" ||
-      endpoint.username ||
-      endpoint.password ||
-      endpoint.search ||
-      endpoint.hash
-    )
-      throw new Error();
-  } catch {
-    throw new HandoffError(503, "The AI API URL is not configured correctly.");
-  }
   return new AiModelAdapter(async (input) => {
     const signal = AbortSignal.timeout(45_000);
     try {
       const { accounting } = config;
-      const response = await request(endpoint, {
+      const response = await request(config.endpoint, {
         method: "POST",
         redirect: "error",
         headers: {
@@ -80,7 +62,7 @@ export function createChatCompletionModel(
           model: config.model,
           service_tier: "default",
           response_format: { type: "json_object" },
-          max_completion_tokens: chatCompletionOutputLimit,
+          max_completion_tokens: config.outputLimit,
           messages: [
             { role: "system", content: input.systemPrompt },
             {
@@ -130,7 +112,7 @@ export function createChatCompletionModel(
       const body: unknown = await response.json();
       const { model, usage } = chatUsage.parse(body);
       const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
-      if (model !== config.model || usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens || cached > usage.prompt_tokens) {
+      if (!matchesResponseModel(config.model, model) || usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens || cached > usage.prompt_tokens) {
         throw new Error("Invalid completion usage");
       }
       await accounting.recordUsage({
