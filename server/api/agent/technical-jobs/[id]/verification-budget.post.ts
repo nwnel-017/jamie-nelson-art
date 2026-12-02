@@ -6,7 +6,7 @@ import { requireDesignRequestId } from "@server/utils/agent/request-id";
 import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
 import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
 import { readAgentBody } from "@server/utils/agent/read-body";
-import { budgetAction, budgetStop, allowance } from "@server/services/design-budget.service";
+import { callBudgetRpc, budgetStop, allowance } from "@server/services/design-budget.service";
 import { authorizeVerification, verificationBudget } from "@server/services/design-worker-budget.service";
 
 const schema = z.object({
@@ -36,7 +36,7 @@ export default defineEventHandler(async (event) => {
     if (action === "authorize") return await authorizeVerification(client, id, run);
     const verified = await verificationBudget(client, id, run, "complete");
     if (action === "dispatch") {
-      const budget = await budgetAction(client, verified.job.design_request_id, verified.owner, "dispatch", { allowance: allowance(), model: verified.job.model });
+      const budget = await callBudgetRpc(client, "check_budget_for_dispatch", { p_id: verified.job.design_request_id, p_owner: verified.owner, p_allowance: allowance(), p_model: verified.job.model });
       if (budget.status !== "running") throw budgetStop();
     }
     return { success: true };
