@@ -10,21 +10,20 @@ export function budgetStop() {
   return new HandoffError(422, budgetStopMessage, "BUDGET_STOP");
 }
 
-export async function budgetAction(
+type BudgetRpcs = Pick<Database["public"]["Functions"],
+  | "reserve_budget" | "settle_budget" | "stop_budget" | "inspect_budget"
+  | "mark_budget_usage_uncertain" | "check_budget_for_dispatch"
+  | "authorize_budget_worker" | "complete_budget_worker" | "inspect_budget_worker"
+>;
+
+export async function callBudgetRpc<Name extends keyof BudgetRpcs>(
   client: SupabaseClient<Database>,
-  id: string,
-  owner: string,
-  action: string,
-  payload: Json = {},
+  name: Name,
+  args: BudgetRpcs[Name]["Args"],
 ) {
-  let result;
+  let result: { data: Json; error: unknown };
   try {
-    result = await client.rpc("design_budget_action", {
-      p_id: id,
-      p_owner: owner,
-      p_action: action,
-      p_payload: payload,
-    });
+    result = await client.rpc(name, args);
   } catch {
     throw budgetStop();
   }
@@ -108,14 +107,20 @@ export async function budgetResponse(
     (body.max_output_tokens === undefined || (Number.isSafeInteger(body.max_output_tokens) && Number(body.max_output_tokens) >= 16));
   const limit = allowance();
   if (!supported || !limit) {
-    await budgetAction(client, id, owner, "stop", { reason: !limit ? "invalid_configuration" : "unsupported_provider" });
+    await callBudgetRpc(client, "stop_budget", { p_id: id, p_owner: owner, p_reason: !limit ? "invalid_configuration" : "unsupported_provider" });
     throw budgetStop();
   }
   const requestId = randomUUID();
-  const admitted = await budgetAction(client, id, owner, "reserve", {
-    allowance: limit, image_count: imageCount, request_id: requestId, stage, model: config.aiModel,
-    ...(workerScope ? { worker_scope: workerScope } : {}),
-    max_output_tokens: Number(body.max_output_tokens ?? 8192),
+  const admitted = await callBudgetRpc(client, "reserve_budget", {
+    p_id: id,
+    p_owner: owner,
+    p_allowance: limit,
+    p_image_count: imageCount,
+    p_request_id: requestId,
+    p_stage: stage,
+    p_model: config.aiModel,
+    p_worker_scope: workerScope,
+    p_max_output_tokens: Number(body.max_output_tokens ?? 8192),
   });
   if (admitted.state !== "reserved") throw budgetStop();
   try {
@@ -164,14 +169,18 @@ export async function budgetResponse(
       usage.input_tokens_details.cached_tokens > usage.input_tokens ||
       (usage.output_tokens_details?.reasoning_tokens !== undefined &&
         (!Number.isSafeInteger(usage.output_tokens_details.reasoning_tokens) || usage.output_tokens_details.reasoning_tokens < 0 || usage.output_tokens_details.reasoning_tokens > usage.output_tokens))) throw new Error("Unknown usage");
-    const settled = await budgetAction(client, id, owner, "settle", {
-      request_id: requestId, input_tokens: usage.input_tokens,
-      cached_tokens: usage.input_tokens_details.cached_tokens, output_tokens: usage.output_tokens,
+    const settled = await callBudgetRpc(client, "settle_budget", {
+      p_id: id,
+      p_owner: owner,
+      p_request_id: requestId,
+      p_input_tokens: usage.input_tokens,
+      p_cached_tokens: usage.input_tokens_details.cached_tokens,
+      p_output_tokens: usage.output_tokens,
     });
     if (settled.state !== "settled") throw new Error("Unsettled usage");
     return new Response(bytes, { headers: { "content-type": body.stream ? "text/event-stream" : "application/json" } });
   } catch {
-    await budgetAction(client, id, owner, "uncertain", { request_id: requestId });
+    await callBudgetRpc(client, "mark_budget_usage_uncertain", { p_id: id, p_owner: owner, p_request_id: requestId });
     throw budgetStop();
   }
 }

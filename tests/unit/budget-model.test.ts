@@ -45,11 +45,11 @@ it("admits local namespaced tools and rejects hosted or nested tools before send
       [{ ...namespace, tools: [namespace] }, false],
       [null, false],
     ] as const) {
-      const rpc = vi.fn(async (_name, args) => ({ data: args.p_action === "reserve" ? { state: "reserved", max_output_tokens: 8192 } : { state: "running" }, error: null }));
+      const rpc = vi.fn(async (name) => ({ data: name === "reserve_budget" ? { state: "reserved", max_output_tokens: 8192 } : { state: "running" }, error: null }));
       const request = vi.fn(async () => { throw new Error("controlled transport failure"); });
       await expect(budgetResponse({ aiProvider: "responses", aiModel: "gpt-5.4", aiApiKey: "fake", aiBaseUrl: "https://api.openai.com/v1" }, { rpc } as never, "update", "owner", "implementation", { model: "gpt-5.4", input: [], tools: [tool] }, request)).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(request).toHaveBeenCalledTimes(allowed ? 1 : 0);
-      expect(rpc.mock.calls.map(([, args]) => args.p_action)).toEqual(allowed ? ["reserve", "uncertain"] : ["stop"]);
+      expect(rpc.mock.calls.map(([name]) => name)).toEqual(allowed ? ["reserve_budget", "mark_budget_usage_uncertain"] : ["stop_budget"]);
     }
   } finally { vi.unstubAllEnvs(); }
 });

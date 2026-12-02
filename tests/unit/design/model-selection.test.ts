@@ -18,9 +18,8 @@ test.each(["unknown", "chat-completions"])(
       );
       await expect(model.generate({ systemPrompt: "JSON", instructions: "test", changeOptions: [] }))
         .rejects.toMatchObject({ code: "BUDGET_STOP" });
-      expect(rpc).toHaveBeenCalledWith("design_budget_action", expect.objectContaining({
-        p_action: "stop",
-        p_payload: { reason: "unsupported_provider" },
+      expect(rpc).toHaveBeenCalledWith("stop_budget", expect.objectContaining({
+        p_reason: "unsupported_provider",
       }));
       expect(request).not.toHaveBeenCalled();
     } finally {
