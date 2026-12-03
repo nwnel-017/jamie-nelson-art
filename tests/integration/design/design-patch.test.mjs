@@ -125,3 +125,25 @@ for (const { name, contents } of [
     assert.match(result.stderr, /Protected patch path/);
   });
 }
+
+test('partial export preserves committed, staged, and untracked work after a failed agent run', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'design-partial-'));
+  t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+  git('init', '--quiet');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '--quiet', '-m', 'base');
+  const base = git('rev-parse', 'HEAD').trim();
+  writeFileSync(join(dir, 'committed.vue'), '<template>Committed</template>');
+  git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '--quiet', '-m', 'partial');
+  writeFileSync(join(dir, 'staged.vue'), '<template>Staged</template>');
+  git('add', '.');
+  writeFileSync(join(dir, 'new.vue'), '<template>New</template>');
+  const output = join(tmpdir(), `partial-${base}.patch`);
+  t.onTestFinished(() => rmSync(output, { force: true }));
+  const exporter = fileURLToPath(new URL('../../../scripts/export-design-patch.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [exporter, base, output], { cwd: dir, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const patch = readFileSync(output, 'utf8');
+  for (const name of ['committed.vue', 'staged.vue', 'new.vue']) assert.ok(patch.includes(name), name);
+});

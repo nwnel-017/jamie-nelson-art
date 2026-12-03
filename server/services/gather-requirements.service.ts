@@ -21,10 +21,10 @@ export async function gatherRequirements(
   userId: string,
   handoff: ValidatedHandoff & { submissionId: string },
   {
-    model,
+    createModel,
     limit,
     log = createFlowLog("gather-analysis"),
-  }: { model: AiModel; limit: number; log?: ReturnType<typeof createFlowLog> },
+  }: { createModel: (id: string) => AiModel; limit: number; log?: ReturnType<typeof createFlowLog> },
 ) {
   const hash = submissionHash({
     instructions: handoff.instructions,
@@ -57,7 +57,7 @@ export async function gatherRequirements(
   }
   try {
     log.start("model-generate-and-validate");
-    const result = await new VerificationAgent(model).run({
+    const result = await new VerificationAgent(createModel(id)).run({
       instructions: handoff.instructions,
       changeOptions: handoff.changeOptions,
       image: { bytes: handoff.bytes, mimeType: "image/png" },
@@ -90,7 +90,7 @@ export async function gatherRequirements(
       error instanceof HandoffError
         ? error.message
         : "Could not analyze the design. Please submit again.",
-      "ANALYSIS_FAILED",
+      error instanceof HandoffError ? error.code ?? "ANALYSIS_FAILED" : "ANALYSIS_FAILED",
     );
   }
 }

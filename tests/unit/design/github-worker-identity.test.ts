@@ -76,6 +76,12 @@ test("worker JWT validation binds the repository, workflow, ref, audience and or
   await assert.rejects(verify(await sign({}, "wrong-audience")), unauthorized);
   await assert.rejects(verify(await sign({}, undefined, "-1m")), unauthorized);
   await assert.rejects(verify("bad-token"), unauthorized);
+  const verificationClaims = { workflow_ref: "owner/project/.github/workflows/verify-design-pr.yml@refs/heads/master" };
+  const verifyReview = (token: string) => verifyGitHubWorkerToken(token, config, keys as Parameters<typeof verifyGitHubWorkerToken>[2], "verification");
+  assert.deepEqual(await verifyReview(await sign(verificationClaims)), { runId: "456", runAttempt: 1 });
+  await assert.rejects(verifyReview(await sign()), unauthorized);
+  await assert.rejects(verify(await sign(verificationClaims)), unauthorized);
+  await assert.rejects(verifyReview(await sign({ ...verificationClaims, run_attempt: "2" })), unauthorized);
   const notificationClaims = {
     workflow_ref:
       "owner/project/.github/workflows/notify-design-result.yml@refs/heads/master",

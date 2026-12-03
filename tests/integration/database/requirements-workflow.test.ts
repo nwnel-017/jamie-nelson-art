@@ -11,6 +11,7 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
 import { downloadImage } from "../../../server/utils/agent/handoff/image";
 import gather from "../../../server/api/agent/gather-requirements/index.post";
+import { inspectBudget } from "../../../server/services/design-budget.service";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));
@@ -22,6 +23,7 @@ vi.mock("../../../server/utils/agent/handoff/image", async (original) => ({
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it("submits a design and clarifies it into a persisted ready plan", async () => {
@@ -58,8 +60,17 @@ it("submits a design and clarifies it into a persisted ready plan", async () => 
     canvaAllowedUserIds: userId,
     canvaExportHosts: "export-download.canva.com",
     aiProvider: "test",
+    aiModel: "",
+    aiApiKey: "",
     maxAnalyzeAttempts: 4,
   }));
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
+  const transport = fetch;
+  vi.stubGlobal("fetch", async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const target = url instanceof Request ? url.url : String(url);
+    expect(new URL(target).hostname).not.toBe("api.openai.com");
+    return transport(url, init);
+  });
   const app = createApp();
   app.use(
     createRouter()
@@ -138,6 +149,14 @@ it("submits a design and clarifies it into a persisted ready plan", async () => 
         answers,
       },
     );
+    expect(await inspectBudget(client, { p_id: id, p_owner: userId })).toMatchObject({
+      reservation: null,
+      stages: {
+        analysis: { requests: 1, spent_tokens: 5100 },
+        clarification: { requests: 1, spent_tokens: 5100 },
+      },
+      spent_tokens: 10200,
+    });
     expect(final.ready).toBe(true);
     expect(final.draft_version).toBe(2);
     expect(final.designRequest.clarifying_questions).toEqual([]);

@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
     log.write("provider.selected", { provider: config.aiProvider });
     const result = await gatherRequirements(supabase, user.userId, submission, {
       log,
-      model: createVerificationModel(config),
+      createModel: (id) => createVerificationModel(config, supabase, id, user.userId, "analysis"),
       limit: analysisLimit(config.maxAnalyzeAttempts),
     });
 

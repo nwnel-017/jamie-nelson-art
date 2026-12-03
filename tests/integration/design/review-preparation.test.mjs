@@ -86,6 +86,9 @@ test("preparation separates trusted instructions from review and repair data", (
   assert.match(review, /developer_instructions = "You are reviewing/);
   assert.equal(review.includes("Updated"), false);
   assert.match(review, /mcp_servers.playwright/);
+  assert.match(review, /web_search = "disabled"/);
+  assert.match(review, /multi_agent = false/);
+  assert.match(review, /enabled = false/);
   assert.match(review, /DESIGN_BROWSER_CDP/);
   assert.match(review, /DESIGN_BROWSER_ASSETS = .*review-assets.json/);
   assert.equal(review.includes("--allowed-origins"), false);

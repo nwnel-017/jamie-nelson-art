@@ -33,7 +33,7 @@ export default defineEventHandler(async (event) => {
       id,
       user.userId,
       body,
-      createVerificationModel(config),
+      createVerificationModel(config, supabase, id, user.userId, "clarification"),
       analysisLimit(config.maxAnalyzeAttempts),
     );
     log.end("analyze-and-save-answers");

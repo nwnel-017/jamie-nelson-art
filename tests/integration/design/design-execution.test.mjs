@@ -96,6 +96,10 @@ test("execution consumes approved requirements and answers instead of technical 
       },
     });
   assert.equal(run().status, 0);
+  const config = await readFile(join(directory, 'executor-home/config.toml'), 'utf8');
+  assert.match(config, /web_search = "disabled"/);
+  assert.match(config, /multi_agent = false/);
+  assert.match(config, /enabled = false/);
   const prompt = await readFile(
     join(directory, "execution-prompt.txt"),
     "utf8",

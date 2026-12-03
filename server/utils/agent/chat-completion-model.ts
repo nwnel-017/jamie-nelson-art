@@ -1,11 +1,14 @@
 import { z } from "zod";
-import { AiModelAdapter, type AiModel } from "./ai-model";
+import { AiModelAdapter, type AiModel, type RecordModelUsage } from "./ai-model";
 import { HandoffError } from "./errors";
+import { matchesResponseModel } from "./provider-endpoint";
 
 interface ChatCompletionConfig {
   apiKey: string;
   model: string;
-  baseUrl: string;
+  endpoint: URL;
+  outputLimit: number;
+  accounting: { requestId: string; recordUsage: RecordModelUsage };
 }
 
 const completion = z.object({
@@ -25,44 +28,41 @@ const completion = z.object({
     .min(1),
 });
 
+const tokenCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const chatUsage = z.object({
+  id: z.string().trim().min(1),
+  model: z.string(),
+  service_tier: z.literal("default"),
+  usage: z.object({
+    prompt_tokens: tokenCount,
+    completion_tokens: tokenCount,
+    total_tokens: tokenCount,
+    prompt_tokens_details: z.object({ cached_tokens: tokenCount.optional() }).optional(),
+  }),
+});
+
 /** OpenAI-compatible transport; the verification agent remains provider-neutral. */
 export function createChatCompletionModel(
   config: ChatCompletionConfig,
   request: typeof fetch = fetch,
 ): AiModel {
-  if (!config.apiKey.trim() || !config.model.trim())
-    throw new HandoffError(
-      503,
-      "Configure the AI API key and model before verifying designs.",
-    );
-  let endpoint: URL;
-  try {
-    endpoint = new URL(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`);
-    if (
-      endpoint.protocol !== "https:" ||
-      endpoint.username ||
-      endpoint.password ||
-      endpoint.search ||
-      endpoint.hash
-    )
-      throw new Error();
-  } catch {
-    throw new HandoffError(503, "The AI API URL is not configured correctly.");
-  }
   return new AiModelAdapter(async (input) => {
     const signal = AbortSignal.timeout(45_000);
     try {
-      const response = await request(endpoint, {
+      const { accounting } = config;
+      const response = await request(config.endpoint, {
         method: "POST",
         redirect: "error",
         headers: {
           Authorization: `Bearer ${config.apiKey}`,
           "Content-Type": "application/json",
+          "X-Client-Request-Id": accounting.requestId,
         },
         body: JSON.stringify({
           model: config.model,
+          service_tier: "default",
           response_format: { type: "json_object" },
-          max_completion_tokens: 8192,
+          max_completion_tokens: config.outputLimit,
           messages: [
             { role: "system", content: input.systemPrompt },
             {
@@ -109,9 +109,21 @@ export function createChatCompletionModel(
         signal,
       });
       if (!response.ok) throw new Error();
-      const result = completion.parse(await response.json());
+      const body: unknown = await response.json();
+      const { model, usage } = chatUsage.parse(body);
+      const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
+      if (!matchesResponseModel(config.model, model) || usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens || cached > usage.prompt_tokens) {
+        throw new Error("Invalid completion usage");
+      }
+      await accounting.recordUsage({
+        input_tokens: usage.prompt_tokens,
+        output_tokens: usage.completion_tokens,
+        cached_tokens: cached,
+      });
+      const result = completion.parse(body);
       return result.choices[0]!.message.content;
-    } catch {
+    } catch (error) {
+      if (error instanceof HandoffError) throw error;
       if (signal.aborted)
         throw new HandoffError(
           504,

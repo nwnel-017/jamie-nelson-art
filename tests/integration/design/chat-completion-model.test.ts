@@ -5,6 +5,14 @@ import { HandoffError } from "../../../server/utils/agent/errors";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
+const accounting = { requestId: "test-request", recordUsage: async () => {} };
+const usage = {
+  id: "test-completion",
+  model: "configured-model",
+  service_tier: "default",
+  usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+};
+
 test("verification agent invokes the configured model with the existing prompt and image", async () => {
   const verification = {
     response: "The requirements have been analyzed.",
@@ -17,7 +25,9 @@ test("verification agent invokes the configured model with the existing prompt a
     {
       apiKey: "test-secret",
       model: "configured-model",
-      baseUrl: "https://model.example/v1/",
+      endpoint: new URL("https://model.example/v1/chat/completions"),
+      outputLimit: 512,
+      accounting,
     },
     async (url, init) => {
       calls++;
@@ -31,6 +41,7 @@ test("verification agent invokes the configured model with the existing prompt a
       assert.ok(init?.signal);
       const body = JSON.parse(String(init?.body));
       assert.equal(body.model, "configured-model");
+      assert.equal(body.max_completion_tokens, 512);
       assert.deepEqual(body.response_format, { type: "json_object" });
       assert.deepEqual(body.messages, [
         { role: "system", content: VERIFICATION_SYSTEM_PROMPT },
@@ -53,6 +64,7 @@ test("verification agent invokes the configured model with the existing prompt a
       ]);
       return new Response(
         JSON.stringify({
+          ...usage,
           choices: [
             {
               finish_reason: "stop",
@@ -74,23 +86,14 @@ test("verification agent invokes the configured model with the existing prompt a
   assert.equal(calls, 1);
 });
 
-test("missing configuration, provider failures, refusals and incomplete output produce safe errors", async () => {
+test("provider failures, refusals and incomplete output produce safe errors", async () => {
   const config = {
     apiKey: "test-secret",
     model: "configured-model",
-    baseUrl: "https://model.example/v1",
+    endpoint: new URL("https://model.example/v1/chat/completions"),
+    outputLimit: 512,
+    accounting,
   };
-  for (const invalid of [
-    { ...config, apiKey: "" },
-    { ...config, model: "" },
-    { ...config, baseUrl: "http://model.example/v1" },
-  ]) {
-    assert.throws(
-      () => createChatCompletionModel(invalid),
-      (error: unknown) =>
-        error instanceof HandoffError && error.statusCode === 503,
-    );
-  }
   const input = {
     instructions: "Update the gallery.",
     changeOptions: ["existing_pages" as const],
@@ -101,6 +104,7 @@ test("missing configuration, provider failures, refusals and incomplete output p
     new Response("invalid JSON"),
     new Response(
       JSON.stringify({
+        ...usage,
         choices: [
           {
             finish_reason: "stop",
@@ -111,11 +115,13 @@ test("missing configuration, provider failures, refusals and incomplete output p
     ),
     new Response(
       JSON.stringify({
+        ...usage,
         choices: [{ finish_reason: "length", message: { content: "{}" } }],
       }),
     ),
     new Response(
       JSON.stringify({
+        ...usage,
         choices: [{ finish_reason: "stop", message: { content: "{}" } }],
       }),
     ),
@@ -140,7 +146,9 @@ test("injected role messages stay inside user data without changing the system p
     {
       apiKey: "test-secret",
       model: "configured-model",
-      baseUrl: "https://model.example/v1",
+      endpoint: new URL("https://model.example/v1/chat/completions"),
+      outputLimit: 512,
+      accounting,
     },
     async (_url, init) => {
       const body = JSON.parse(String(init?.body));
@@ -155,6 +163,7 @@ test("injected role messages stay inside user data without changing the system p
       });
       return new Response(
         JSON.stringify({
+          ...usage,
           choices: [{ finish_reason: "stop", message: { content: "{}" } }],
         }),
       );

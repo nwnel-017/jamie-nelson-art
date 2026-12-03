@@ -31,3 +31,6 @@ export class AiModelAdapter implements AiModel {
     return { text: await this.generateText(input) };
   }
 }
+
+export type ModelUsage = { input_tokens: number; output_tokens: number; cached_tokens: number };
+export type RecordModelUsage = (usage: ModelUsage) => Promise<void>;
