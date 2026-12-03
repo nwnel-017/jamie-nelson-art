@@ -597,7 +597,7 @@ async function implementationJob(db: ReturnType<typeof client>, id: string, run 
     return job;
 }
 
-it('independent review and repair workers settle the original balance and cannot reuse completed scopes', async () => {
+it('review and repair share the design token allowance and reject completed worker tokens', async () => {
   vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
   vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
   const db = client();
