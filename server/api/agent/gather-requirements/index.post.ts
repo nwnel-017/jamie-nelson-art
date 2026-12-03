@@ -15,9 +15,17 @@ export default defineEventHandler(async (event) => {
   setHeader(event, "x-publisher-trace-id", log.traceId);
   try {
     const config = useRuntimeConfig(event);
-    const user = await log.step("authenticate", () => requireCanvaUser(event, config));
-    const body = await log.step("read-body", () => readAgentBody(event));
-    const submission = await log.step("validate-and-download-export", () => validateGatherRequirements(body, config));
+    log.start("authenticate");
+    const user = await requireCanvaUser(event, config);
+    log.end("authenticate");
+
+    log.start("read-body");
+    const body = await readAgentBody(event);
+    log.end("read-body");
+
+    log.start("validate-and-download-export");
+    const submission = await validateGatherRequirements(body, config);
+    log.end("validate-and-download-export");
     const supabase = serverSupabaseServiceRole<Database>(event);
 
     log.write("provider.selected", { provider: config.aiProvider });

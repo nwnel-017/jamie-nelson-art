@@ -16,7 +16,9 @@ export default defineEventHandler(async (event) => {
   try {
     setHeader(event, "cache-control", "no-store");
     const config = useRuntimeConfig(event);
-    const user = await log.step("authenticate", () => requireCanvaUser(event, config));
+    log.start("authenticate");
+    const user = await requireCanvaUser(event, config);
+    log.end("authenticate");
     const id = requireDesignRequestId(event);
     const body = await readAgentBody(
       event,
@@ -25,14 +27,16 @@ export default defineEventHandler(async (event) => {
     );
     const supabase = serverSupabaseServiceRole<Database>(event);
 
-    const result = await log.step("analyze-and-save-answers", () => clarifyDesignRequest(
+    log.start("analyze-and-save-answers");
+    const result = await clarifyDesignRequest(
       supabase,
       id,
       user.userId,
       body,
       createVerificationModel(config, supabase, id, user.userId, "clarification"),
       analysisLimit(config.maxAnalyzeAttempts),
-    ));
+    );
+    log.end("analyze-and-save-answers");
 
     log.write("completed", { requestId: result.id, ready: result.ready, draftVersion: result.draft_version });
     return designRequestResponse(result);

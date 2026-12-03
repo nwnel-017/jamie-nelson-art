@@ -12,17 +12,21 @@ export default defineEventHandler(async (event) => {
   setHeader(event, "x-publisher-trace-id", log.traceId);
   try {
     setHeader(event, "cache-control", "no-store");
-    const user = await log.step("authenticate", () => requireCanvaUser(event));
+    log.start("authenticate");
+    const user = await requireCanvaUser(event);
+    log.end("authenticate");
     const id = requireDesignRequestId(event);
     const supabase = serverSupabaseServiceRole<Database>(event);
 
     const config = readPlanningConfig(useRuntimeConfig(event));
-    const result = await log.step("queue-design-implementation", () => executeDesignRequest(
+    log.start("queue-design-implementation");
+    const result = await executeDesignRequest(
       supabase,
       id,
       user.userId,
       config,
-    ));
+    );
+    log.end("queue-design-implementation");
     setResponseStatus(event, 202);
     log.write("completed", { requestId: id, jobId: result.jobId });
     return result;

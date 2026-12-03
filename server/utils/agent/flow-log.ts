@@ -22,30 +22,25 @@ export function createFlowLog(flow: string) {
     );
   };
   write("started");
+  const openStages = new Map<string, number>();
   return {
     traceId,
     write,
-    async step<T>(stage: string, action: () => Promise<T>): Promise<T> {
-      const start = Date.now();
+    start(stage: string) {
+      openStages.set(stage, Date.now());
       write("stage.started", { stage });
-      try {
-        const result = await action();
-        write("stage.completed", { stage, durationMs: Date.now() - start });
-        return result;
-      } catch (error) {
-        write(
-          "stage.failed",
-          {
-            stage,
-            durationMs: Date.now() - start,
-            ...safeError(error),
-          },
-          "error",
-        );
-        throw error;
-      }
     },
+    end(stage: string) {
+      const start = openStages.get(stage) ?? Date.now();
+      openStages.delete(stage);
+      write("stage.completed", { stage, durationMs: Date.now() - start });
+    },
+    /** Logs any open stage as failed, then the flow. */
     fail(error: unknown) {
+      for (const [stage, start] of openStages) {
+        write("stage.failed", { stage, durationMs: Date.now() - start, ...safeError(error) }, "error");
+      }
+      openStages.clear();
       write("failed", safeError(error), "error");
     },
   };
