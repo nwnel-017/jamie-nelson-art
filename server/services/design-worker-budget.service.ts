@@ -62,12 +62,17 @@ export async function verificationBudget(client: SupabaseClient<Database>, jobId
   if (!update?.canva_user_id) throw budgetStop();
   const owner = update.canva_user_id;
   const scopeArgs = { p_id: job.design_request_id, p_owner: owner, p_scope: verificationScope(run) };
-  const budget = action === "authorize"
-    ? await authorizeBudgetWorker(client, {
-        ...scopeArgs, p_allowance: allowance(), p_input_bound: inputBound,
-        p_run_id: run.runId, p_stage: run.stage, p_head: run.head,
-      })
-    : await (action === "complete" ? completeBudgetWorker : inspectBudgetWorker)(client, scopeArgs);
+  let budget;
+  if (action === "authorize") {
+    budget = await authorizeBudgetWorker(client, {
+      ...scopeArgs, p_allowance: allowance(), p_input_bound: inputBound,
+      p_run_id: run.runId, p_stage: run.stage, p_head: run.head,
+    });
+  } else if (action === "complete") {
+    budget = await completeBudgetWorker(client, scopeArgs);
+  } else {
+    budget = await inspectBudgetWorker(client, scopeArgs);
+  }
   if (budget.state === "conflict") throw new HandoffError(409, "Another verification stage owns this update.");
   if (budget.status !== "running") throw budgetStop();
   const scope = budget.worker as { complete?: boolean } | undefined;
