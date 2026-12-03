@@ -472,10 +472,11 @@ it.each(["short", "long"])("Implementation %s context settles on the original an
   } finally { await db.from("design_requests").delete().eq("id", id); }
 });
 
-it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "failed", "truncated", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "missing", "failed", "truncated", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
+it.each(process.env.BUDGET_CLI_PROXY ? ["http", "exhausted", "cli", "compact", "missing", "failed", "truncated", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "exhausted", "missing", "failed", "truncated", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
   const { authorizeWorker, workerBudget } = await import("../../../server/services/design-worker-budget.service");
   const { finishTechnicalDesignJob } = await import("../../../server/services/technical-design-jobs.service");
-  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
+  const tokenAllowance = mode === "exhausted" ? config.planningInputTokenBound + 30 : 2000000;
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(tokenAllowance));
   vi.stubEnv("AI_DESIGN_WORKER_SECRET", "test-only-worker-secret-at-least-32-bytes");
   const db = client();
   const id = await update(db);
@@ -535,12 +536,33 @@ it.each(process.env.BUDGET_CLI_PROXY ? ["http", "cli", "compact", "missing", "fa
       const result = await runBudgetCli(`http://127.0.0.1:${address.port}/jobs/${job.id}/responses`, token, mode === "compact");
       if (mode !== "drop") expect(result.code, result.stderr).toBe(0);
     } else expect((await send()).status).toBe(["missing", "failed", "truncated", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 422 : 200);
-    if (["missing", "failed", "truncated", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
+    if (mode === "http" || mode === "exhausted") {
+      const balance = await inspectBudget(db, { p_id: id, p_owner: "budget-owner" });
+      expect(balance).toMatchObject({
+        status: "running",
+        allowance_tokens: tokenAllowance,
+        spent_tokens: 15,
+        reservation: null,
+        stages: { implementation: { requests: 1, spent_tokens: 15 } },
+      });
+      expect(Number(balance.allowance_tokens) - Number(balance.spent_tokens)).toBe(
+        mode === "http" ? 1999985 : config.planningInputTokenBound + 15,
+      );
+    }
+    if (mode === "exhausted") {
+      const rejection = await send();
+      expect(rejection.status).toBe(422);
+      expect(await rejection.json()).toMatchObject({ data: { code: "BUDGET_STOP" } });
+    }
+    if (["exhausted", "missing", "failed", "truncated", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
       const attempted = await db.rpc("finish_technical_design_job", { p_job_id: job.id, p_run_id: run.runId, p_run_attempt: 1 });
       expect(attempted.data).toBe(false);
       await expect(finishTechnicalDesignJob(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
-      expect(await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" })).toMatchObject({ status: "stopped", reservation: ["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? null : { stage: "implementation" } });
+      expect(await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" })).toMatchObject({ status: "stopped", reservation: ["exhausted", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? null : { stage: "implementation" } });
       const stopped = await inspectBudget(client(), { p_id: id, p_owner: "budget-owner" });
+      if (mode === "exhausted") {
+        expect(stopped).toMatchObject({ stop_reason: "insufficient_tokens", spent_tokens: 15 });
+      }
       if (["missing", "failed", "truncated", "drop"].includes(mode)) {
         expect(stopped).toMatchObject({ stop_reason: "unknown_usage", spent_tokens: before.spent_tokens });
         expect(stopped.stages).toEqual(before.stages);
