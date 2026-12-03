@@ -30,7 +30,14 @@ jobs:
       - name: Start production browser boundary
         run: |
           docker build -f scripts/design-browser-tools.Dockerfile -t design-review-browser .
-          trap 'bash scripts/diagnose-design-browser.sh' EXIT
+          trap '
+            if [ "$?" -ne 0 ]; then
+              for container in design-review-app design-review-browser design-review-proxy; do
+                echo "Startup logs for $container"
+                docker logs --tail 200 "$container" || true
+              done
+            fi
+          ' EXIT
           docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated design-review
           docker run --detach --name design-review-app --network design-review \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -132,7 +139,6 @@ jobs:
           name: budget-boundary-${{ matrix.sandbox }}-${{ matrix.scenario }}
           retention-days: 7
           path: |
-            ${{ runner.temp }}/browser-startup/
             ${{ runner.temp }}/provider.log
             ${{ runner.temp }}/boundary-result.json
             ${{ runner.temp }}/partial.patch
