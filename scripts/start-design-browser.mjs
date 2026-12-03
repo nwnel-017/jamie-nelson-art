@@ -5,7 +5,14 @@ import { createServer, connect } from 'node:net';
 const browser = spawn(chromium.executablePath(), [
   '--headless', '--no-sandbox', '--disable-dev-shm-usage',
   '--remote-debugging-port=9222', '--user-data-dir=/tmp/design-browser',
-], { stdio: 'inherit' });
+], {
+  stdio: 'inherit',
+  env: {
+    ...process.env,
+    XDG_CONFIG_HOME: '/tmp/design-browser-config',
+    XDG_CACHE_HOME: '/tmp/design-browser-cache',
+  },
+});
 // Chromium's debugger remains loopback-only; expose only this fixed target to the trusted proxy.
 createServer(client => {
   const upstream = connect(9222, '127.0.0.1');
