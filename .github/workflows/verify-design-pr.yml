@@ -169,7 +169,14 @@ jobs:
         run: docker build --file control/scripts/design-browser-tools.Dockerfile --tag design-review-browser control
       - name: Start isolated fixture app
         run: |
-          trap 'bash control/scripts/diagnose-design-browser.sh' EXIT
+          trap '
+            if [ "$?" -ne 0 ]; then
+              for container in design-review-app design-review-browser design-review-proxy; do
+                echo "Startup logs for $container"
+                docker logs --tail 200 "$container" || true
+              done
+            fi
+          ' EXIT
           docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated design-review
           docker run --detach --name design-review-app --network design-review \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -191,14 +198,6 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Retain browser startup diagnostics
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: design-browser-startup-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/browser-startup/
-          retention-days: 7
-          if-no-files-found: error
       - name: Prepare isolated Codex config and review prompt
         working-directory: control
         env:

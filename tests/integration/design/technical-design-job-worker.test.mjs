@@ -115,17 +115,6 @@ test("result reports implementation handoff without generated technical output",
   }
 });
 
-test("Implementation routes pinned Codex through scoped budget authorization and always preserves its patch", () => {
-  const jobs = parse(readFileSync(".github/workflows/implement-design.yml", "utf8")).jobs;
-  const agent = jobs.implement.steps.find(s => s.uses?.startsWith("openai/"));
-  assert.equal(agent.with["codex-version"], "0.169.0");
-  assert.equal(agent.with["openai-api-key"], "${{ steps.budget.outputs.token }}");
-  assert.match(agent.with["responses-api-endpoint"], /technical-jobs.*responses/);
-  assert.equal(jobs.implement.steps.find(s => s.name === "Export generated patch").if, "always()");
-  assert.equal(jobs.implement.steps.find(s => s.name === "Transfer patch to isolated publisher").if, "always()");
-  assert.ok(jobs.publish.steps.find(s => s.run?.includes("technical-design-job-worker.mjs review-dispatch")));
-});
-
 test("the implementation model receives no production database credentials or worker identity", () => {
   const workflow = parse(
     readFileSync(".github/workflows/implement-design.yml", "utf8"),

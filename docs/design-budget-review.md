@@ -1,19 +1,9 @@
-# Review and repair token budget
+# Review and repair budget
 
-Review checks a generated design change before it is marked ready. If review finds issues, repair updates the change and review runs again. Every model call draws from the same budget as analysis, clarification, and implementation.
+After implementation, a GitHub workflow reviews the design PR and repairs it if needed. Both stages draw from the same token allowance as analysis, clarification, and implementation, including on reruns.
 
-## How it works
+- The backend checks the workflow identity and current PR commit before authorizing review or repair. The worker gets a token scoped to that run, stage, and commit. The provider key stays on the backend.
+- Before each model call, the backend reserves tokens. When usage is confirmed, it replaces the reservation with the actual token count. A stage must record its usage before it can finish.
+- If the next call would exceed the allowance or usage is unknown, the workflow stops. It blocks repair publication and attempts to retain a partial patch for 30 days. The artist sees a message to contact the developer.
 
-- The backend checks the GitHub workflow identity and current PR commit before issuing credentials for review or repair. The worker receives credentials for that run, stage, and commit. The provider key stays on the backend.
-- The backend reserves tokens before each model call, then records the reported usage against the shared balance. Reruns and new review rounds draw from that same balance.
-- A stage can finish only after it has recorded usage for its own run and settled its outstanding reservation. Review findings, visual evidence, and the usual checks still determine whether the PR is ready. A human merges the PR.
-
-## When the budget stops work
-
-If the next call cannot fit or the backend cannot confirm usage, the workflow stops. A stopped repair cannot publish its changes. The workflow attempts to save any partial patch as an artifact for 30 days. The artist sees a message asking them to contact the developer.
-
-Developers can inspect per-stage token usage, the current reservation, and the stop reason in the budget record.
-
-## Verification
-
-The integration tests cover review and repair authorization, shared token usage, insufficient allowance, and missing usage using a local database and simulated provider responses. The [hosted isolation guide](design-budget-enforcement.md) covers the separate runner checks.
+To investigate a stop, check the design update’s budget record for the stop reason, any open reservation, and usage by stage. A passing review hands the PR back to a human for merge.
