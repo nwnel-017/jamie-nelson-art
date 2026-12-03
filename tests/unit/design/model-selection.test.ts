@@ -1,4 +1,4 @@
-import { createVerificationModel } from "../../../server/utils/agent/model-factory";
+import { createAiModel } from "../../../server/utils/agent/model-factory";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const input = { systemPrompt: "JSON", instructions: "test", changeOptions: [] };
@@ -15,7 +15,7 @@ test.each(["unknown", "chat-completions"])(
     const rpc = vi.fn().mockResolvedValue({ data: { state: "stopped" }, error: null });
     const request = vi.fn();
     vi.stubGlobal("fetch", request);
-    const model = createVerificationModel({ aiProvider }, { rpc } as never, "update", "owner", "analysis");
+    const model = createAiModel({ aiProvider }, { rpc } as never, "update", "owner", "analysis");
 
     await expect(model.generate(input)).rejects.toMatchObject({ code: "BUDGET_STOP" });
     expect(rpc).toHaveBeenCalledWith("stop_budget", expect.objectContaining({
@@ -31,7 +31,7 @@ test("the explicit test provider runs without paid provider settings", async () 
     .mockResolvedValueOnce({ data: { state: "settled" }, error: null });
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
-  const model = createVerificationModel({ aiProvider: "test" }, { rpc } as never, "update", "owner", "analysis");
+  const model = createAiModel({ aiProvider: "test" }, { rpc } as never, "update", "owner", "analysis");
 
   const result = await model.generate(input);
   expect(JSON.parse(result.text).clarifying_questions).toHaveLength(3);
@@ -54,7 +54,7 @@ test("the chat provider uses the configured model, URL, and output limit", async
     choices: [{ finish_reason: "stop", message: { content: "{}" } }],
   })));
   vi.stubGlobal("fetch", request);
-  const model = createVerificationModel({
+  const model = createAiModel({
     aiProvider: "chat-completions",
     aiApiKey: "fake-key",
     aiModel: "configured-model",

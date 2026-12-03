@@ -44,7 +44,6 @@ export async function startRequirementsServer(
       canvaAppId: "requirements-e2e",
       canvaAllowedUserIds: owner,
       canvaExportHosts: "export-download.canva.com",
-      maxAnalyzeAttempts: 4,
       aiProvider: provider,
       aiModel: "gpt-4.1-2025-04-14",
       aiApiKey: "fake-only",

@@ -62,7 +62,6 @@ it("submits a design and clarifies it into a persisted ready plan", async () => 
     aiProvider: "test",
     aiModel: "",
     aiApiKey: "",
-    maxAnalyzeAttempts: 4,
   }));
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
   const transport = fetch;

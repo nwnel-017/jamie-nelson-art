@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../../types/supabase/database";
 import { budgetResponse, inspectBudget, reserveBudget, settleBudget } from "../../../server/services/design-budget.service";
-import { createVerificationModel } from "../../../server/utils/agent/model-factory";
+import { createAiModel } from "../../../server/utils/agent/model-factory";
 import {
   getRequestWithDraft,
   reserveAnalysis,
@@ -52,7 +52,7 @@ function createChatModel(
       ? providerFetch(url, init)
       : transport(url, init),
   );
-  return createVerificationModel(config, db, id, owner, stage);
+  return createAiModel(config, db, id, owner, stage);
 }
 const input = {
   systemPrompt: "Return JSON",
@@ -220,7 +220,6 @@ it.each(["success", "stop"])(
       ...chatConfig,
       canvaAppId: "budget-app",
       canvaAllowedUserIds: "budget-owner",
-      maxAnalyzeAttempts: 4,
     }));
     const transport = fetch;
     vi.stubGlobal(

@@ -15,7 +15,7 @@ import { createChatCompletionModel } from "./chat-completion-model";
 import { providerEndpoint } from "./provider-endpoint";
 import { createTestModel, testModelUsage } from "./test-model";
 
-export interface VerificationModelConfig {
+export interface AiModelConfig {
   aiProvider: string;
   aiApiKey?: string;
   aiModel?: string;
@@ -24,7 +24,7 @@ export interface VerificationModelConfig {
   aiMaxOutputTokens?: string | number;
 }
 
-function chatConfig(config: VerificationModelConfig) {
+function chatConfig(config: AiModelConfig) {
   const apiKey = config.aiApiKey?.trim();
   const model = config.aiModel?.trim();
   const endpoint = providerEndpoint(config.providerBaseUrl, "chat/completions");
@@ -34,8 +34,8 @@ function chatConfig(config: VerificationModelConfig) {
   return { apiKey, model, endpoint, inputBound, outputLimit };
 }
 
-export function createVerificationModel(
-  config: VerificationModelConfig,
+export function createAiModel(
+  config: AiModelConfig,
   client: SupabaseClient<Database>,
   id: string,
   owner: string,

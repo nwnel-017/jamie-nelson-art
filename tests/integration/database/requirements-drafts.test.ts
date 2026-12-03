@@ -146,7 +146,6 @@ async function drafts(t: TestContext) {
       owner,
       body(request, answer),
       counted,
-      4,
     );
   return {
     client,
@@ -186,7 +185,6 @@ test("replaying a clarification returns its saved version without another model 
     owner,
     input,
     counted,
-    4,
   );
   const count = calls();
   const replay = await clarifyDesignRequest(
@@ -195,7 +193,6 @@ test("replaying a clarification returns its saved version without another model 
     owner,
     input,
     counted,
-    4,
   );
   assert.deepEqual(replay.draft, second.draft);
   assert.equal(calls(), count);
@@ -213,7 +210,6 @@ test("a new submission against an old draft is rejected as stale", async (t) => 
       owner,
       body(first, "/gallery"),
       counted,
-      4,
     ),
     code("STALE_DRAFT"),
   );
@@ -223,7 +219,7 @@ test("reusing a submission ID with different answers is rejected", async (t) => 
   const { client, owner, initial, body, counted, code } = await drafts(t);
   const first = await initial();
   const input = body(first, "idk");
-  await clarifyDesignRequest(client, first.id, owner, input, counted, 4);
+  await clarifyDesignRequest(client, first.id, owner, input, counted);
   await assert.rejects(
     clarifyDesignRequest(
       client,
@@ -237,7 +233,6 @@ test("reusing a submission ID with different answers is rejected", async (t) => 
         })),
       },
       counted,
-      4,
     ),
     code("SUBMISSION_CONFLICT"),
   );
@@ -283,7 +278,6 @@ test("concurrent clarification cannot start a second analysis", async (t) => {
     owner,
     body(current, "idk"),
     slow,
-    4,
   );
   try {
     await started;
@@ -294,7 +288,6 @@ test("concurrent clarification cannot start a second analysis", async (t) => {
         owner,
         body(current, "idk"),
         counted,
-        4,
       ),
       code("ANALYSIS_IN_PROGRESS"),
     );
@@ -339,7 +332,6 @@ test("failed analysis retains the previous draft and a new submission can retry"
           throw new Error("Simulated failure");
         },
       },
-      4,
     ),
     code("ANALYSIS_FAILED"),
   );
@@ -348,7 +340,7 @@ test("failed analysis retains the previous draft and a new submission can retry"
   assert.equal(failed.draft_version, 1);
   assert.equal(failed.analysis_status, "failed");
   await assert.rejects(
-    clarifyDesignRequest(client, beforeFailure.id, owner, input, counted, 4),
+    clarifyDesignRequest(client, beforeFailure.id, owner, input, counted),
     code("ANALYSIS_FAILED"),
   );
   const retried = await clarify(beforeFailure, "/gallery");
@@ -439,16 +431,13 @@ test("initial POST retries are idempotent and concurrent calls cannot double-ana
     data: [],
     error: null,
   }));
-  const deps = {
-    createModel: () => ({
-      generate: async () => {
-        modelCalls++;
-        entered();
-        await release;
-        return { text: JSON.stringify(ready) };
-      },
-    }),
-    limit: 1,
+  const model = {
+    generate: async () => {
+      modelCalls++;
+      entered();
+      await release;
+      return { text: JSON.stringify(ready) };
+    },
   };
   const input = {
     ...handoff,
@@ -457,17 +446,17 @@ test("initial POST retries are idempotent and concurrent calls cannot double-ana
   const code = (expected: string) => (error: unknown) =>
     error instanceof HandoffError && error.code === expected;
   try {
-    const first = gatherRequirements(client, owner, input, deps);
+    const first = gatherRequirements(client, owner, input, model);
     await started;
     await assert.rejects(
-      gatherRequirements(client, owner, input, deps),
+      gatherRequirements(client, owner, input, model),
       code("ANALYSIS_IN_PROGRESS"),
     );
     finish();
     const saved = await first;
     assert.equal(saved.ready, true);
-    assert.equal(saved.attempts_remaining, 0);
-    const replay = await gatherRequirements(client, owner, input, deps);
+    assert.equal(saved.attempts_remaining, 3);
+    const replay = await gatherRequirements(client, owner, input, model);
     assert.equal(replay.draft_version, 1);
     assert.equal(modelCalls, 1);
     assert.equal(uploads, 1);
@@ -476,7 +465,7 @@ test("initial POST retries are idempotent and concurrent calls cannot double-ana
         client,
         owner,
         { ...input, instructions: "Different instructions" },
-        deps,
+        model,
       ),
       code("SUBMISSION_CONFLICT"),
     );
