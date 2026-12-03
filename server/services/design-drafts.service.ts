@@ -16,6 +16,9 @@ import type {
 import { getDesignRequest } from "@server/services/design-requests.service";
 
 type Client = SupabaseClient<Database>;
+
+export const ANALYSIS_LIMIT = 4;
+
 export async function getDesignDraft(
   supabase: Client,
   id: string,
@@ -47,7 +50,7 @@ export async function getRequestWithDraft(
   supabase: Client,
   id: string,
   userId: string,
-  limit = 4,
+  limit = ANALYSIS_LIMIT,
   version?: number,
 ): Promise<DesignRequest> {
   const request = await getDesignRequest(supabase, id, userId);

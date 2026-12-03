@@ -20,6 +20,7 @@ import {
   reserveAnalysis,
   finishAnalysis,
   failAnalysis,
+  ANALYSIS_LIMIT,
 } from "@server/services/design-drafts.service";
 
 export async function clarifyDesignRequest(
@@ -28,7 +29,6 @@ export async function clarifyDesignRequest(
   userId: string,
   body: unknown,
   model: AiModel,
-  limit = 4,
 ): Promise<DesignRequest> {
   const input = parseClarificationSubmission(body);
   const request = await getDesignRequest(supabase, id, userId);
@@ -58,14 +58,14 @@ export async function clarifyDesignRequest(
     submissionId: input.submission_id,
     baseVersion: input.draft_version,
     payloadHash: hash,
-    limit,
+    limit: ANALYSIS_LIMIT,
   });
   if (reservation.state === "completed") {
     return getRequestWithDraft(
       supabase,
       id,
       userId,
-      limit,
+      ANALYSIS_LIMIT,
       reservation.version,
     );
   }
@@ -85,7 +85,7 @@ export async function clarifyDesignRequest(
       submissionId: input.submission_id,
       analysis: result,
       answers,
-      limit,
+      limit: ANALYSIS_LIMIT,
       source: draft,
     });
   } catch (error) {

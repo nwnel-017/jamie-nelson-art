@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { createVerificationModel } from "../../server/utils/agent/model-factory";
+import { createAiModel } from "../../server/utils/agent/model-factory";
 
 const [url, id, mode, upstream] = process.argv.slice(2) as [string, string, string, string];
 if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Disposable local DB required');
@@ -16,7 +16,7 @@ globalThis.fetch = async (target, init) => {
   if (mode === 'forwarded') await transport(upstream, { method: 'POST' });
   return new Promise<Response>(() => {});
 };
-await createVerificationModel({
+await createAiModel({
   aiProvider: 'chat-completions',
   aiModel: 'gpt-4.1-2025-04-14',
   providerBaseUrl: 'https://api.openai.com/v1',

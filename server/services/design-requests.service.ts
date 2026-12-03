@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import type { DesignRequest } from "@server/utils/agent/design-request";
-import type { ValidatedHandoff } from "@server/utils/agent/handoff/submission-validation";
+import type { GatherSubmission } from "@server/utils/agent/handoff/submission-validation";
 import {
   uploadDesignImage,
   deleteDesignImage,
@@ -45,7 +45,7 @@ async function findSubmission(
 export async function ensureDesignRequest(
   supabase: SupabaseClient<Database>,
   userId: string,
-  handoff: ValidatedHandoff & { submissionId: string },
+  handoff: GatherSubmission,
   payloadHash: string,
 ): Promise<string> {
   // The initial submission ID is also the request ID. A concurrent retry must

@@ -61,7 +61,7 @@ export async function validateGatherRequirements(
   return { ...handoff, submissionId: submission_id };
 }
 
-export type ValidatedHandoff = Awaited<ReturnType<typeof validateAgentHandoff>>;
+export type GatherSubmission = Awaited<ReturnType<typeof validateGatherRequirements>>;
 
 const clarificationSubmissionSchema = z
   .object({

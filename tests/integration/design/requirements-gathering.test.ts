@@ -171,25 +171,21 @@ test("gathering uploads and reserves before analysis, saves a draft, and replays
     await import("../../../server/utils/agent/prompts/verification");
   const { client, calls } = gatherDatabase();
   const handoff = gatherInput();
-  const options = {
-    limit: 4,
-    createModel: (id: string) => ({
-      generate: async (
-        input: Parameters<
-          import("../../../server/utils/agent/ai-model").AiModel["generate"]
-        >[0],
-      ) => {
-        calls.push("generate");
-        assert.equal(id, handoff.submissionId);
-        assert.equal(input.systemPrompt, VERIFICATION_SYSTEM_PROMPT);
-        assert.equal(input.instructions, handoff.instructions);
-        assert.deepEqual(input.changeOptions, handoff.changeOptions);
-        assert.equal(input.image!.bytes, png);
-        return { text: JSON.stringify(verification) };
-      },
-    }),
+  const model = {
+    generate: async (
+      input: Parameters<
+        import("../../../server/utils/agent/ai-model").AiModel["generate"]
+      >[0],
+    ) => {
+      calls.push("generate");
+      assert.equal(input.systemPrompt, VERIFICATION_SYSTEM_PROMPT);
+      assert.equal(input.instructions, handoff.instructions);
+      assert.deepEqual(input.changeOptions, handoff.changeOptions);
+      assert.equal(input.image!.bytes, png);
+      return { text: JSON.stringify(verification) };
+    },
   };
-  const saved = await gatherRequirements(client, "owner", handoff, options);
+  const saved = await gatherRequirements(client, "owner", handoff, model);
   assert.deepEqual(calls, [
     "upload",
     "insert design_requests",
@@ -203,7 +199,7 @@ test("gathering uploads and reserves before analysis, saves a draft, and replays
     saved.clarifying_questions,
     verification.clarifying_questions,
   );
-  const replay = await gatherRequirements(client, "owner", handoff, options);
+  const replay = await gatherRequirements(client, "owner", handoff, model);
   assert.equal(replay.draft_version, 1);
   assert.equal(calls.filter((call) => call === "generate").length, 1);
   assert.equal(calls.filter((call) => call === "upload").length, 1);
@@ -212,7 +208,7 @@ test("gathering uploads and reserves before analysis, saves a draft, and replays
       client,
       "owner",
       { ...handoff, instructions: "Different instructions" },
-      options,
+      model,
     ),
     (error: unknown) =>
       error instanceof HandoffError && error.code === "SUBMISSION_CONFLICT",
@@ -223,11 +219,8 @@ test("a failed initial insert prevents analysis and removes the unreferenced ima
   const { client, calls } = gatherDatabase({ insertError: true });
   await assert.rejects(
     gatherRequirements(client, "owner", gatherInput(), {
-      limit: 4,
-      createModel: () => ({
-        generate: async () =>
-          assert.fail("Must persist before invoking the model"),
-      }),
+      generate: async () =>
+        assert.fail("Must persist before invoking the model"),
     }),
     status(500),
   );
@@ -244,18 +237,15 @@ test("model failures and malformed output retain the request and image and mark 
     const { client, calls } = gatherDatabase();
     await assert.rejects(
       gatherRequirements(client, "owner", gatherInput(), {
-        limit: 4,
-        createModel: () => ({
-          generate: async () => {
-            assert.deepEqual(calls, [
-              "upload",
-              "insert design_requests",
-              "rpc reserve_design_analysis",
-            ]);
-            if (text === undefined) throw new Error("provider secret");
-            return { text };
-          },
-        }),
+        generate: async () => {
+          assert.deepEqual(calls, [
+            "upload",
+            "insert design_requests",
+            "rpc reserve_design_analysis",
+          ]);
+          if (text === undefined) throw new Error("provider secret");
+          return { text };
+        },
       }),
       (error: unknown) =>
         error instanceof HandoffError &&
@@ -276,8 +266,7 @@ test("a failed draft save retains the request and image and records analysis fai
   const { client, calls } = gatherDatabase({ finishError: true });
   await assert.rejects(
     gatherRequirements(client, "owner", gatherInput(), {
-      limit: 4,
-      createModel: () => ({ generate: async () => ({ text: JSON.stringify(verification) }) }),
+      generate: async () => ({ text: JSON.stringify(verification) }),
     }),
     status(500),
   );
@@ -294,11 +283,8 @@ test("upload failures prevent inserting a design request", async () => {
   const { client, calls } = gatherDatabase({ uploadError: true });
   await assert.rejects(
     gatherRequirements(client, "owner", gatherInput(), {
-      limit: 4,
-      createModel: () => ({
-        generate: async () =>
-          assert.fail("Must not analyze without an uploaded image"),
-      }),
+      generate: async () =>
+        assert.fail("Must not analyze without an uploaded image"),
     }),
     status(502),
   );
@@ -307,10 +293,7 @@ test("upload failures prevent inserting a design request", async () => {
 
 test("the test model runs through gathering and saves its clarification questions", async () => {
   const { client, calls } = gatherDatabase();
-  const result = await gatherRequirements(client, "owner", gatherInput(), {
-    createModel: () => createTestModel(),
-    limit: 4,
-  });
+  const result = await gatherRequirements(client, "owner", gatherInput(), createTestModel());
   assert.deepEqual(calls, [
     "upload",
     "insert design_requests",
@@ -324,16 +307,13 @@ test("the test model runs through gathering and saves its clarification question
 test("gathering deduplicates image questions while preserving their upload type", async () => {
   const { client } = gatherDatabase();
   const saved = await gatherRequirements(client, "owner", gatherInput(), {
-    limit: 4,
-    createModel: () => ({
-      generate: async () => ({
-        text: JSON.stringify({
-          ...verification,
-          clarifying_questions: [
-            { type: "image", question: "Upload the exact logo for the header" },
-            { type: "image", question: "Upload the exact logo for the header" },
-          ],
-        }),
+    generate: async () => ({
+      text: JSON.stringify({
+        ...verification,
+        clarifying_questions: [
+          { type: "image", question: "Upload the exact logo for the header" },
+          { type: "image", question: "Upload the exact logo for the header" },
+        ],
       }),
     }),
   });

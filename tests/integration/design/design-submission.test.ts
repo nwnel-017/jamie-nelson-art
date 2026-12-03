@@ -295,13 +295,10 @@ test("HTTP handler returns the saved design request only after auth, validation 
         download: async () => png,
       });
       const result = await gatherRequirements(client, "owner", submission, {
-        limit: 4,
-        createModel: () => ({
-          generate: async () => {
-            agentCalls++;
-            return { text: JSON.stringify(verification) };
-          },
-        }),
+        generate: async () => {
+          agentCalls++;
+          return { text: JSON.stringify(verification) };
+        },
       });
       return designRequestResponse(result);
     } catch (error) {

@@ -1,12 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { budgetResponse } from "../../server/services/design-budget.service";
-import { createVerificationModel } from "../../server/utils/agent/model-factory";
+import { createAiModel } from "../../server/utils/agent/model-factory";
 
 it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting the provider", async (mode) => {
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
-  const model = createVerificationModel(
+  const model = createAiModel(
     {
       aiProvider: "chat-completions", aiInputTokenBound: 1047576, aiMaxOutputTokens: 8192,
       aiModel: "gpt-4.1-2025-04-14",
