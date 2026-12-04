@@ -10,8 +10,9 @@ import {
   settleBudget,
   stopBudget,
 } from "@server/services/agent/budget/budget.service";
-import type { AiModel, ModelUsage } from "./ai-model";
-import { createChatCompletionModel } from "./chat-completion-model";
+import type { AiModel, ModelCall } from "./ai-model";
+import { createChatCompletionCall } from "./chat-completion-model";
+import { HandoffError } from "../http/errors";
 import { providerEndpoint } from "./provider-endpoint";
 import { createTestModel, testModelUsage } from "./test-model";
 
@@ -34,19 +35,29 @@ function chatConfig(config: AiModelConfig) {
   return { apiKey, model, endpoint, inputBound, outputLimit };
 }
 
+function pickProvider(config: AiModelConfig) {
+  if (config.aiProvider === "test") {
+    return { call: createTestModel(), inputBound: testModelUsage.input_tokens, outputLimit: testModelUsage.output_tokens };
+  }
+  const chat = config.aiProvider === "chat-completions" ? chatConfig(config) : undefined;
+  if (!chat) return;
+  return { call: createChatCompletionCall(chat), inputBound: chat.inputBound, outputLimit: chat.outputLimit };
+}
+
+/** Wraps each model call in budget accounting. Tests can pass `call` to fake the provider. */
 export function createAiModel(
   config: AiModelConfig,
   client: SupabaseClient<Database>,
   id: string,
   owner: string,
   stage: "analysis" | "clarification",
+  call?: ModelCall,
 ): AiModel {
   return {
     async generate(input) {
-      const isTest = config.aiProvider === "test";
-      const paid = config.aiProvider === "chat-completions" ? chatConfig(config) : undefined;
+      const provider = pickProvider(config);
       const imageCount = (input.images?.length ?? 0) + Number(!!input.image);
-      if ((!isTest && !paid) || imageCount > 1500) {
+      if (!provider || imageCount > 1500) {
         await stopBudget(client, {
           p_id: id,
           p_owner: owner,
@@ -56,8 +67,7 @@ export function createAiModel(
       }
 
       const requestId = randomUUID();
-      const inputBound = paid?.inputBound ?? testModelUsage.input_tokens;
-      const outputLimit = paid?.outputLimit ?? testModelUsage.output_tokens;
+      const { inputBound, outputLimit } = provider;
       const admitted = await reserveBudget(client, {
         p_id: id,
         p_owner: owner,
@@ -77,36 +87,27 @@ export function createAiModel(
 
       if (admitted.max_output_tokens !== outputLimit) return uncertain();
 
-      let usageRecorded = false;
-      async function recordUsage(usage: ModelUsage) {
-        const settled = await settleBudget(client, {
+      let result;
+      let settled;
+      try {
+        result = await (call ?? provider.call)(input, requestId);
+        settled = await settleBudget(client, {
           p_id: id,
           p_owner: owner,
           p_request_id: requestId,
-          p_input_tokens: usage.input_tokens,
-          p_cached_tokens: usage.cached_tokens,
-          p_output_tokens: usage.output_tokens,
+          p_input_tokens: result.usage.input_tokens,
+          p_cached_tokens: result.usage.cached_tokens,
+          p_output_tokens: result.usage.output_tokens,
         });
-        usageRecorded = true;
-        if (settled.state !== "settled") throw budgetStop();
+      } catch {
+        // Usage was not recorded, so keep the full reservation.
+        return uncertain();
       }
-
-      try {
-        const model = paid
-          ? createChatCompletionModel({
-              apiKey: paid.apiKey,
-              model: paid.model,
-              endpoint: paid.endpoint,
-              outputLimit,
-              accounting: { requestId, recordUsage },
-            })
-          : createTestModel(recordUsage);
-        const result = await model.generate(input);
-        if (usageRecorded) return result;
-      } catch (error) {
-        if (usageRecorded) throw error;
+      if (settled.state !== "settled") throw budgetStop();
+      if (result.text === undefined) {
+        throw new HandoffError(502, "Could not verify the design. Please try again.");
       }
-      return uncertain();
+      return { text: result.text };
     },
   };
 }

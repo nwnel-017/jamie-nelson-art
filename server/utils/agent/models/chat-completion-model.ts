@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { AiModelAdapter, type AiModel, type RecordModelUsage } from "./ai-model";
-import { HandoffError } from "../http/errors";
+import type { AiModelInput, ModelCall } from "./ai-model";
 import { matchesResponseModel } from "./provider-endpoint";
 
 interface ChatCompletionConfig {
@@ -8,7 +7,6 @@ interface ChatCompletionConfig {
   model: string;
   endpoint: URL;
   outputLimit: number;
-  accounting: { requestId: string; recordUsage: RecordModelUsage };
 }
 
 const completion = z.object({
@@ -42,97 +40,80 @@ const chatUsage = z.object({
 });
 
 /** OpenAI-compatible transport; the verification agent remains provider-neutral. */
-export function createChatCompletionModel(
+export function createChatCompletionCall(
   config: ChatCompletionConfig,
   request: typeof fetch = fetch,
-): AiModel {
-  return new AiModelAdapter(async (input) => {
-    const signal = AbortSignal.timeout(45_000);
-    try {
-      const { accounting } = config;
-      const response = await request(config.endpoint, {
-        method: "POST",
-        redirect: "error",
-        headers: {
-          Authorization: `Bearer ${config.apiKey}`,
-          "Content-Type": "application/json",
-          "X-Client-Request-Id": accounting.requestId,
-        },
-        body: JSON.stringify({
-          model: config.model,
-          service_tier: "default",
-          response_format: { type: "json_object" },
-          max_completion_tokens: config.outputLimit,
-          messages: [
-            { role: "system", content: input.systemPrompt },
-            {
-              role: "user",
-              content: [
+): ModelCall {
+  return async (input: AiModelInput, requestId: string) => {
+    const response = await request(config.endpoint, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+        "X-Client-Request-Id": requestId,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        service_tier: "default",
+        response_format: { type: "json_object" },
+        max_completion_tokens: config.outputLimit,
+        messages: [
+          { role: "system", content: input.systemPrompt },
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  instructions: input.instructions,
+                  changeOptions: input.changeOptions,
+                  ...(input.draft
+                    ? {
+                        design_draft: input.draft,
+                        user_answers: input.answers ?? [],
+                      }
+                    : {}),
+                }),
+              },
+              ...(input.images ?? []).flatMap((image) => [
                 {
                   type: "text",
                   text: JSON.stringify({
-                    instructions: input.instructions,
-                    changeOptions: input.changeOptions,
-                    ...(input.draft
-                      ? {
-                          design_draft: input.draft,
-                          user_answers: input.answers ?? [],
-                        }
-                      : {}),
+                    image_id: image.id,
+                    question_id: image.question_id,
+                    filename: image.filename,
                   }),
                 },
-                ...(input.images ?? []).flatMap((image) => [
-                  {
-                    type: "text",
-                    text: JSON.stringify({
-                      image_id: image.id,
-                      question_id: image.question_id,
-                      filename: image.filename,
-                    }),
-                  },
-                  { type: "image_url", image_url: { url: image.url } },
-                ]),
-                ...(input.image
-                  ? [
-                      {
-                        type: "image_url",
-                        image_url: {
-                          url: `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString("base64")}`,
-                        },
+                { type: "image_url", image_url: { url: image.url } },
+              ]),
+              ...(input.image
+                ? [
+                    {
+                      type: "image_url",
+                      image_url: {
+                        url: `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString("base64")}`,
                       },
-                    ]
-                  : []),
-              ],
-            },
-          ],
-        }),
-        signal,
-      });
-      if (!response.ok) throw new Error();
-      const body: unknown = await response.json();
-      const { model, usage } = chatUsage.parse(body);
-      const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
-      if (!matchesResponseModel(config.model, model) || usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens || cached > usage.prompt_tokens) {
-        throw new Error("Invalid completion usage");
-      }
-      await accounting.recordUsage({
-        input_tokens: usage.prompt_tokens,
-        output_tokens: usage.completion_tokens,
-        cached_tokens: cached,
-      });
-      const result = completion.parse(body);
-      return result.choices[0]!.message.content;
-    } catch (error) {
-      if (error instanceof HandoffError) throw error;
-      if (signal.aborted)
-        throw new HandoffError(
-          504,
-          "Design verification timed out. Please try again.",
-        );
-      throw new HandoffError(
-        502,
-        "Could not verify the design. Please try again.",
-      );
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!response.ok) throw new Error("Provider request failed");
+    const body: unknown = await response.json();
+    const { model, usage } = chatUsage.parse(body);
+    const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
+    if (!matchesResponseModel(config.model, model) || usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens || cached > usage.prompt_tokens) {
+      throw new Error("Invalid completion usage");
     }
-  });
+    const result = completion.safeParse(body);
+    return {
+      usage: { input_tokens: usage.prompt_tokens, output_tokens: usage.completion_tokens, cached_tokens: cached },
+      text: result.success ? result.data.choices[0]!.message.content : undefined,
+    };
+  };
 }

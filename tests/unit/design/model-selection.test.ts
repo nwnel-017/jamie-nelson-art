@@ -13,15 +13,14 @@ test.each(["unknown", "chat-completions"])(
   "invalid %s configuration stops the budget before inference",
   async (aiProvider) => {
     const rpc = vi.fn().mockResolvedValue({ data: { state: "stopped" }, error: null });
-    const request = vi.fn();
-    vi.stubGlobal("fetch", request);
-    const model = createAiModel({ aiProvider }, { rpc } as never, "update", "owner", "analysis");
+    const call = vi.fn();
+    const model = createAiModel({ aiProvider }, { rpc } as never, "update", "owner", "analysis", call);
 
     await expect(model.generate(input)).rejects.toMatchObject({ code: "BUDGET_STOP" });
     expect(rpc).toHaveBeenCalledWith("stop_budget", expect.objectContaining({
       p_reason: "unsupported_provider",
     }));
-    expect(request).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   },
 );
 

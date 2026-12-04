@@ -293,7 +293,7 @@ test("upload failures prevent inserting a design request", async () => {
 
 test("the test model runs through gathering and saves its clarification questions", async () => {
   const { client, calls } = gatherDatabase();
-  const result = await gatherRequirements(client, "owner", gatherInput(), createTestModel());
+  const result = await gatherRequirements(client, "owner", gatherInput(), { generate: createTestModel() });
   assert.deepEqual(calls, [
     "upload",
     "insert design_requests",
