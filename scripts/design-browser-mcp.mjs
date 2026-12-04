@@ -13,7 +13,7 @@ export async function capturePage(page, size) {
   page.on('framenavigated', navigated);
   try {
     if (size) await page.setViewportSize(size);
-    const pixels = await page.screenshot({ type: 'png' });
+    const pixels = await page.screenshot({ type: 'png', scale: 'css' });
     if (changed || page.url() !== before || page.isClosed()) throw new Error('Page changed during visual inspection');
     return { page: before, pixels };
   } finally {
@@ -48,16 +48,27 @@ async function main() {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../node_modules/@playwright/mcp/cli.js', import.meta.url)), '--cdp-endpoint', endpoint, ...args], { stdio: ['pipe', 'pipe', 'inherit'] });
   const tools = new Set(['browser_navigate', 'browser_snapshot', 'browser_take_screenshot', 'browser_click', 'browser_hover', 'browser_resize', 'browser_close', 'browser_wait_for', 'browser_console_messages', 'browser_network_requests', 'browser_press_key', 'browser_select_option']);
   const input = createInterface({ input: process.stdin });
-  let browser;
   const reply = message => process.stdout.write(JSON.stringify(message) + '\n');
 
-  async function capture() {
-    browser ??= await chromium.connectOverCDP(endpoint);
-    const pages = browser.contexts().flatMap(context => context.pages());
+  const referenceSize = args[args.indexOf('--viewport-size') + 1]?.match(/^(\d+)x(\d+)$/);
+  if (!referenceSize) throw new Error('A reference viewport is required');
+  const viewports = {
+    reference: { width: Number(referenceSize[1]), height: Number(referenceSize[2]) },
+    phone: { width: 390, height: 844 },
+  };
+
+  let pendingCapture = Promise.resolve();
+
+  async function capture(viewport) {
+    if (viewport !== 'reference' && viewport !== 'phone') throw new Error('Use the reference or phone viewport');
+    const pages = connection.contexts().flatMap(context => context.pages());
     if (pages.length !== 1) throw new Error('Visual inspection requires one active page');
-    const size = args[args.indexOf('--viewport-size') + 1]?.match(/^(\d+)x(\d+)$/);
-    const { page, pixels } = await capturePage(pages[0], size && { width: Number(size[1]), height: Number(size[2]) });
-    appendFileSync(process.env.DESIGN_BROWSER_AUDIT, JSON.stringify({ commit: process.env.DESIGN_BROWSER_COMMIT, page, tool: 'browser_take_screenshot', visual: true }) + '\n');
+    const size = viewports[viewport];
+    const { page, pixels } = await capturePage(pages[0], size);
+    if (pixels.readUInt32BE(16) !== size.width || pixels.readUInt32BE(20) !== size.height) {
+      throw new Error('Screenshot dimensions do not match the requested viewport');
+    }
+    appendFileSync(process.env.DESIGN_BROWSER_AUDIT, JSON.stringify({ commit: process.env.DESIGN_BROWSER_COMMIT, page, tool: 'browser_take_screenshot', visual: true, viewport }) + '\n');
     return { content: [{ type: 'image', mimeType: 'image/png', data: pixels.toString('base64') }] };
   }
   input.on('line', async line => {
@@ -70,14 +81,27 @@ async function main() {
       }
       if (message.params.arguments) delete message.params.arguments.filename;
       if (name === 'browser_take_screenshot') {
-        try { reply({ jsonrpc: '2.0', id: message.id, result: await capture() }); }
+        const screenshot = pendingCapture.then(() => capture(message.params.arguments?.viewport ?? 'reference'));
+        pendingCapture = screenshot.then(() => {}, () => {});
+        try { reply({ jsonrpc: '2.0', id: message.id, result: await screenshot }); }
         catch (error) { reply({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
         return;
       }
     }
     child.stdin.write(JSON.stringify(message) + '\n');
   });
-  child.stdout.pipe(process.stdout);
+  createInterface({ input: child.stdout }).on('line', line => {
+    const message = JSON.parse(line);
+    const screenshot = message.result?.tools?.find(tool => tool.name === 'browser_take_screenshot');
+    if (screenshot) {
+      screenshot.inputSchema.properties.viewport = {
+        type: 'string',
+        enum: ['reference', 'phone'],
+        description: 'Reference image dimensions or a 390 × 844 phone viewport. Defaults to reference.',
+      };
+    }
+    reply(message);
+  });
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => { input.close(); process.exit(code ?? 1); });
   process.on('SIGTERM', () => child.kill('SIGTERM'));

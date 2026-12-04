@@ -10,12 +10,13 @@ test("inspection reports are retained and incomplete browser runs fail closed", 
   const head = "a".repeat(40);
   writeFileSync(
     join(directory, "browser-audit.jsonl"),
-    JSON.stringify({
+    ["reference", "phone"].map(viewport => JSON.stringify({
       commit: head,
       page: "http://127.0.0.1:3010/artworks/gallery",
       tool: "browser_take_screenshot",
       visual: true,
-    }) + "\n",
+      viewport,
+    })).join("\n") + "\n",
   );
   for (const status of ["complete", "incomplete"]) {
     writeFileSync(
