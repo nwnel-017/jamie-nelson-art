@@ -7,17 +7,11 @@ import { requireDesignRequestId } from "@server/utils/agent/request-id";
 import { readAgentBody } from "@server/utils/agent/read-body";
 import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
 import {
-  getResultEmail,
-  saveResultEmail,
-  markResultEmailSent,
-  resultEmailSchema,
+  getEmailedAt,
+  markEmailed,
 } from "@server/services/design-result-email.service";
 
-const emailRequest = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("read") }).strict(),
-  z.object({ action: z.literal("save"), email: resultEmailSchema }).strict(),
-  z.object({ action: z.literal("sent") }).strict(),
-]);
+const emailRequest = z.object({ action: z.enum(["read", "sent"]) }).strict();
 
 export default defineEventHandler(async (event) => {
   try {
@@ -26,16 +20,13 @@ export default defineEventHandler(async (event) => {
     await requireGitHubWorker(event, config, "notification");
     const jobId = requireDesignRequestId(event);
     const body = emailRequest.safeParse(
-      await readAgentBody(event, 40000, "Result email is too large."),
+      await readAgentBody(event, 1000, "Email state request is too large."),
     );
     if (!body.success)
       throw new HandoffError(422, "Provide a valid email state action.");
     const client = serverSupabaseServiceRole<Database>(event);
-    if (body.data.action === "save")
-      return await saveResultEmail(client, jobId, body.data.email);
-    if (body.data.action === "sent")
-      return await markResultEmailSent(client, jobId);
-    return await getResultEmail(client, jobId);
+    if (body.data.action === "sent") return await markEmailed(client, jobId);
+    return await getEmailedAt(client, jobId);
   } catch (error) {
     throw agentRequestError(error, "Could not update result email state.");
   }
