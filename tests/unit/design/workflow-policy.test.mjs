@@ -48,6 +48,10 @@ test("ordinary CI and Design verification run the same code checks without produ
   assert.equal(design["working-directory"], "source");
   assert.equal(jobs.checks.environment, undefined);
   assert.equal(jobs.checks.permissions["id-token"], undefined);
+  assert.ok(ci.jobs.rls.steps.some(step => step.run === "bash scripts/check-database.sh"));
+  assert.ok(jobs.checks.steps.some(step => step.run === "bash ../control/scripts/check-database.sh"));
+  assert.match(jobs.checks.outputs.passed, /steps\.database\.outcome/);
+  assert.match(jobs.checks.if, /github\.run_attempt == 1 && github\.actor == 'github-actions\[bot\]'/);
 });
 
 test("verification hands off after failed checks or blocking findings", () => {

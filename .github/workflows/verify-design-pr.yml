@@ -40,6 +40,7 @@ concurrency:
 
 jobs:
   checks:
+    if: github.run_attempt == 1 && github.actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -47,7 +48,7 @@ jobs:
     outputs:
       head_sha: ${{ steps.pr.outputs.head_sha }}
       base_ref: ${{ steps.pr.outputs.base_ref }}
-      passed: ${{ steps.ci.outcome == 'success' }}
+      passed: ${{ steps.database.outcome == 'success' }}
     steps:
       - name: Validate request and resolve current PR head
         id: pr
@@ -92,6 +93,21 @@ jobs:
         id: ci
         working-directory: source
         run: bash ../control/scripts/check-repository.sh
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.1.0
+      - name: Start local database for tests
+        id: database_start
+        working-directory: source
+        run: supabase start -x realtime,imgproxy,postgres-meta
+      - name: Run shared database checks
+        id: database
+        working-directory: source
+        run: bash ../control/scripts/check-database.sh
+      - name: Stop local database
+        if: always() && steps.database_start.outcome != 'skipped'
+        working-directory: source
+        run: supabase stop --no-backup
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
@@ -124,6 +140,9 @@ jobs:
           persist-credentials: false
           submodules: false
           lfs: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
       - name: Retrieve approved context from trusted implementation run
         working-directory: control
         env:
@@ -133,9 +152,6 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
           WORKFLOW_REF: ${{ github.ref_name }}
         run: node scripts/fetch-design-context.mjs
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
       - name: Install trusted browser tools
         working-directory: control
         run: |
@@ -187,8 +203,6 @@ jobs:
           node scripts/prepare-design-review.mjs
       - name: Authorize review spending
         id: budget
-        env:
-          BUDGET_STAGE: verification
         run: node control/scripts/technical-design-job-worker.mjs verification-authorize
       - name: Run read-only implementation review
         id: codex
@@ -209,11 +223,10 @@ jobs:
           codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
       - name: Check authoritative review usage
         if: always() && steps.budget.outcome == 'success'
-        env:
-          BUDGET_STAGE: verification
         run: node control/scripts/technical-design-job-worker.mjs verification-complete
       - name: Decide review outcome
         id: review_result
+        if: always() && steps.codex.outcome == 'success'
         working-directory: control
         env:
           EXPECTED_SHA: ${{ needs.checks.outputs.head_sha }}
@@ -248,8 +261,6 @@ jobs:
       - name: Verify current PR head and settled review usage
         id: ready
         if: steps.control.outcome == 'success'
-        env:
-          BUDGET_STAGE: verification
         run: node scripts/technical-design-job-worker.mjs verification-complete
       - name: Publish verification status on the exact reviewed commit
         id: status

@@ -48,10 +48,10 @@ export async function verifyWorker(token: string, jobId: string): Promise<Planni
   } catch { throw new HandoffError(401, "Invalid implementation spending authorization."); }
 }
 
-export type VerificationScope = PlanningRun & { stage: "verification"; head: string; contextRunId: string; prNumber: number };
+export type VerificationScope = PlanningRun & { head: string; contextRunId: string; prNumber: number };
 
 export function verificationScope(run: VerificationScope) {
-  return `${run.runId}:${run.runAttempt}:${run.stage}:${run.head}`;
+  return `${run.runId}:${run.runAttempt}:verification:${run.head}`;
 }
 
 export async function verificationBudget(client: SupabaseClient<Database>, jobId: string, run: VerificationScope, action: "authorize" | "complete" | "inspect", inputBound = 0) {
@@ -73,7 +73,7 @@ export async function verificationBudget(client: SupabaseClient<Database>, jobId
   if (action === "authorize") {
     budget = await authorizeBudgetWorker(client, {
       ...scopeArgs, p_allowance: allowance(), p_input_bound: inputBound,
-      p_run_id: run.runId, p_stage: run.stage, p_head: run.head,
+      p_run_id: run.runId, p_stage: "verification", p_head: run.head,
     });
   } else if (action === "complete") {
     budget = await completeBudgetWorker(client, scopeArgs);
@@ -98,7 +98,7 @@ export async function verifyVerification(token: string, jobId: string): Promise<
   try {
     if (token.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(token)) throw new Error();
     const { payload } = await jwtVerify(Buffer.from(token, "base64url").toString("utf8"), signingKey(), { algorithms: ["HS256"], audience: "design-verification", subject: jobId });
-    if (typeof payload.runId !== "string" || payload.runAttempt !== 1 || payload.stage !== "verification" || typeof payload.head !== "string" || typeof payload.contextRunId !== "string" || typeof payload.prNumber !== "number") throw new Error();
+    if (typeof payload.runId !== "string" || payload.runAttempt !== 1 || typeof payload.head !== "string" || typeof payload.contextRunId !== "string" || typeof payload.prNumber !== "number") throw new Error();
     return payload as VerificationScope;
   } catch { throw new HandoffError(401, "Invalid verification spending authorization."); }
 }

@@ -5,7 +5,6 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadContext, prepareImage } from "./design-context.mjs";
 
 const PROMPT_VERSION = "image-implementation-v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -156,6 +155,7 @@ export async function claimJob(env = process.env, request = fetch) {
 export async function prepareContext(env = process.env) {
   if (env.GITHUB_RUN_ATTEMPT !== "1") throw new Error("Only the first workflow attempt may prepare context.");
   const context = workerContext(env);
+  const { loadContext, prepareImage } = await import("./design-context.mjs");
   const input = await loadContext(context.directory, env.DESIGN_ID);
   if (!validateClaim(input, context.jobId)) throw new Error("Job was not claimed.");
   await prepareImage(context.directory, input);
@@ -175,7 +175,7 @@ export async function completeBudget(env = process.env, request = fetch) {
 
 export async function verificationAction(action, env = process.env, request = fetch) {
   const result = await backendPost(workerContext(env), "verification-budget", {
-    action, stage: required(env, "BUDGET_STAGE"), head: required(env, "EXPECTED_SHA"),
+    action, head: required(env, "EXPECTED_SHA"),
     contextRunId: required(env, "CONTEXT_RUN_ID"), prNumber: Number(required(env, "PR_NUMBER")),
   }, env, request);
   if (action === "authorize") {

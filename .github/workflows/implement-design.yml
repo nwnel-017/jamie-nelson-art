@@ -100,6 +100,9 @@ jobs:
         with:
           name: technical-design-input-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
       - name: Build execution prompt
         env:
           DESIGN_ID: ${{ inputs.design_id }}
@@ -190,7 +193,6 @@ jobs:
       contents: read
       id-token: write
       actions: write
-      statuses: write
     steps:
       - name: Check out trusted reporting code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -210,8 +212,6 @@ jobs:
           HEAD_SHA: ${{ needs.publish.outputs.head_sha }}
           WORKFLOW_REF: ${{ github.ref_name }}
         run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
-            -f state=pending -f context=design-verification -f description="Awaiting design verification"
           gh workflow run verify-design-pr.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
             -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" -f context_run_id="$GITHUB_RUN_ID" \
             -f expected_head_sha="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"

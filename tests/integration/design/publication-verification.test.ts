@@ -204,13 +204,6 @@ describe("design publication and verification handoff", () => {
     assert.deepEqual(recorded, [{ status: "published", prNumber: 17, head: initial }]);
     assert.equal(git(remote, "rev-parse", `${initial}^`), originalMaster);
     assertDispatch(dispatches(calls())[0]!, initial);
-    assert.ok(
-      calls().some(
-        (args) =>
-          args.includes(`repos/owner/repo/statuses/${initial}`) &&
-          args.includes("state=pending"),
-      ),
-    );
     const validate = verification.jobs.checks.steps.find(
       (step: { id: string }) => step.id === "pr",
     ).run;

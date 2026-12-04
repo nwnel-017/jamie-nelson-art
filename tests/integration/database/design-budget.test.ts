@@ -638,7 +638,7 @@ it('Design verification shares the design token allowance and rejects completed 
     const head = 'a'.repeat(40);
     const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: '45', run_attempt: '1' })
       .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
-    const budgetRequest = (action: string, extra = {}) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, stage: 'verification', head, contextRunId: '44', prNumber: 7, ...extra }) });
+    const budgetRequest = (action: string, extra = {}) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, head, contextRunId: '44', prNumber: 7, ...extra }) });
     expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
     expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
     expect((await budgetRequest('authorize', { stage: 'repair' })).status).toBe(422);
@@ -689,7 +689,7 @@ it.each(['missing', 'no-call', 'exhausted', 'overlap'] as const)('Design verific
     vi.mocked(serverSupabaseServiceRole).mockReturnValue(db); vi.stubGlobal('setHeader', () => {}); vi.stubGlobal('useRuntimeConfig', () => config);
     server = createServer(toNodeListener(createApp().use(createRouter().post('/jobs/:id/responses', verificationResponses))));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    const scope = { runId: '45', runAttempt: 1, stage: 'verification' as const, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
+    const scope = { runId: '45', runAttempt: 1, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
     const send = (token: string) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/responses`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }) });
     if (mode === 'exhausted') {
       await expect(authorizeVerification(db, job.id, scope, config.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });

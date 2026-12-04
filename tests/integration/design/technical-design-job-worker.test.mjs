@@ -58,7 +58,6 @@ test("direct implementation keeps publishing and backend credentials outside the
     contents: "read",
     "id-token": "write",
     actions: "write",
-    statuses: "write",
   });
   assert.match(
     jobs.implement.steps.find((s) => s.uses?.startsWith("openai/")).with[

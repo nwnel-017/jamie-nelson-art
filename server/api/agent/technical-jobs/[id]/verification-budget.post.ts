@@ -10,7 +10,7 @@ import { positiveTokenCount } from "@server/services/design-budget.service";
 import { authorizeVerification, verificationBudget } from "@server/services/design-worker-budget.service";
 
 const schema = z.object({
-  action: z.enum(["authorize", "complete"]), stage: z.literal("verification"),
+  action: z.enum(["authorize", "complete"]), stage: z.literal("verification").optional(),
   head: z.string().regex(/^[0-9a-f]{40}$/), contextRunId: z.string().regex(/^[1-9][0-9]*$/),
   prNumber: z.number().int().positive().safe(),
 }).strict();
@@ -24,7 +24,8 @@ export default defineEventHandler(async (event) => {
     const id = requireDesignRequestId(event);
     const parsed = schema.safeParse(await readAgentBody(event, 2048, "Invalid verification budget action."));
     if (!parsed.success) throw new HandoffError(422, "Invalid verification budget action.");
-    const { action, ...scope } = parsed.data;
+    const { action, head, contextRunId, prNumber } = parsed.data;
+    const scope = { head, contextRunId, prNumber };
     const client = serverSupabaseServiceRole<Database>(event);
     const { data: job } = await client.from("technical_design_jobs").select("design_request_id").eq("id", id).single();
     if (!job)
