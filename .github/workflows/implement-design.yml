@@ -124,7 +124,7 @@ jobs:
       - name: Build execution prompt
         env:
           DESIGN_ID: ${{ inputs.design_id }}
-          TECHNICAL_EXECUTION_PROMPT_FILE: ${{ github.workspace }}/control/server/utils/agent/prompts/execute-technical-instructions.ts
+          TECHNICAL_EXECUTION_PROMPT_FILE: ${{ github.workspace }}/control/server/utils/agent/agents/prompts/execute-technical-instructions.ts
         run: |
           node control/scripts/prepare-design-execution.mjs
       - name: Authorize scoped implementation spending

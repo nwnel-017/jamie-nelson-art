@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
-import { canUseLocalCanvaAccess } from "../../../server/utils/agent/local-access";
+import { canUseLocalCanvaAccess } from "../../../server/utils/agent/canva/local-access";
 
 const config = {
   canvaAllowedUserIds: "",

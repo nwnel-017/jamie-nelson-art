@@ -7,8 +7,8 @@ import {
   verifyPlanningWebhook,
   planningRunFromWebhook,
 } from "@server/utils/agent/planning/github-planning-webhook";
-import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
-import { reconcileTechnicalDesignRun } from "@server/services/technical-design-jobs.service";
+import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
+import { reconcileTechnicalDesignRun } from "@server/services/agent/implementation/technical-design-jobs.service";
 
 export default defineEventHandler(async (event) => {
   try {

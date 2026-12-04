@@ -92,7 +92,7 @@ test("execution consumes approved requirements and answers instead of technical 
         GITHUB_WORKSPACE: temp,
         DESIGN_ID: id,
         TECHNICAL_EXECUTION_PROMPT_FILE:
-          "server/utils/agent/prompts/execute-technical-instructions.ts",
+          "server/utils/agent/agents/prompts/execute-technical-instructions.ts",
       },
     });
   assert.equal(run().status, 0);

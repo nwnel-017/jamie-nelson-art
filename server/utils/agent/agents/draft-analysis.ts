@@ -3,7 +3,7 @@ import {
   questionText,
   type DraftAnalysis,
   type VerificationResult,
-} from "./design-request";
+} from "../design-request";
 
 export function initialDraftAnalysis(
   result: VerificationResult,

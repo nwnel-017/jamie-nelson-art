@@ -1,6 +1,6 @@
 // TO DO --> agent/ has too many files. Lets group these by subfolders
 import { z } from "zod";
-import { HandoffError } from "../errors";
+import { HandoffError } from "../http/errors";
 
 export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;

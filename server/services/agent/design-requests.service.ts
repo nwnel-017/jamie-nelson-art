@@ -5,8 +5,8 @@ import type { GatherSubmission } from "@server/utils/agent/handoff/submission-va
 import {
   uploadDesignImage,
   deleteDesignImage,
-} from "@server/services/website-designs-storage.service";
-import { HandoffError } from "@server/utils/agent/errors";
+} from "@server/services/agent/website-designs-storage.service";
+import { HandoffError } from "@server/utils/agent/http/errors";
 
 export async function getDesignRequest(
   supabase: SupabaseClient<Database>,

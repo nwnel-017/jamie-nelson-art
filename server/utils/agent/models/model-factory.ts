@@ -9,7 +9,7 @@ import {
   reserveBudget,
   settleBudget,
   stopBudget,
-} from "@server/services/design-budget.service";
+} from "@server/services/agent/budget/budget.service";
 import type { AiModel, ModelUsage } from "./ai-model";
 import { createChatCompletionModel } from "./chat-completion-model";
 import { providerEndpoint } from "./provider-endpoint";

@@ -6,14 +6,14 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
-import { HandoffError } from "@server/utils/agent/errors";
+import { HandoffError } from "@server/utils/agent/http/errors";
 import type {
   DesignRequest,
   DesignDraft,
   DraftAnalysis,
   DraftAnswer,
 } from "@server/utils/agent/design-request";
-import { getDesignRequest } from "@server/services/design-requests.service";
+import { getDesignRequest } from "@server/services/agent/design-requests.service";
 
 type Client = SupabaseClient<Database>;
 

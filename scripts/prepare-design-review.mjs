@@ -19,8 +19,8 @@ const head = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
 }).trim();
 const promptModule =
   mode === "review"
-    ? await import("../server/utils/agent/prompts/review-implementation.ts")
-    : await import("../server/utils/agent/prompts/repair-verification.ts");
+    ? await import("../server/utils/agent/agents/prompts/review-implementation.ts")
+    : await import("../server/utils/agent/agents/prompts/repair-verification.ts");
 const prompt =
   mode === "review"
     ? promptModule.IMPLEMENTATION_REVIEW_PROMPT

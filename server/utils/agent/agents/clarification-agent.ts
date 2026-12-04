@@ -1,10 +1,10 @@
-import type { AiModel, AiModelInput } from "./ai-model";
+import type { AiModel, AiModelInput } from "../models/ai-model";
 import {
   draftAnalysisSchema,
   latestImageAnswers,
   type DraftAnalysis,
-} from "./design-request";
-import { HandoffError } from "./errors";
+} from "../design-request";
+import { HandoffError } from "../http/errors";
 import { CLARIFICATION_SYSTEM_PROMPT } from "./prompts/clarification";
 
 export class ClarificationAgent {

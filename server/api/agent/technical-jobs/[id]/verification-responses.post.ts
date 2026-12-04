@@ -1,11 +1,11 @@
 import { getHeader } from "h3";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
-import { requireDesignRequestId } from "@server/utils/agent/request-id";
-import { readAgentBody } from "@server/utils/agent/read-body";
-import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
-import { verifyVerification, verificationBudget, verificationScope } from "@server/services/design-worker-budget.service";
-import { budgetResponse } from "@server/services/design-budget.service";
+import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
+import { readAgentBody } from "@server/utils/agent/http/read-body";
+import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
+import { verifyVerification, verificationBudget, verificationScope } from "@server/services/agent/budget/worker-budget.service";
+import { budgetResponse } from "@server/services/agent/budget/budget.service";
 
 export default defineEventHandler(async (event) => {
   try {

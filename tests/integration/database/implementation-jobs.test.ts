@@ -20,16 +20,16 @@ import {
   getResultEmail,
   saveResultEmail,
   markResultEmailSent,
-} from "../../../server/services/design-result-email.service";
+} from "../../../server/services/agent/implementation/result-email.service";
 import { randomUUID, createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { HandoffError } from "../../../server/utils/agent/errors";
-import { executeDesignRequest } from "../../../server/services/execute-design.service";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
+import { executeDesignRequest } from "../../../server/services/agent/implementation/execute-design.service";
 import type { Database } from "../../../types/supabase/database";
 import {
   reserveAnalysis,
   finishAnalysis,
-} from "../../../server/services/design-drafts.service";
+} from "../../../server/services/agent/requirements/design-drafts.service";
 import {
   reserveTechnicalDesignJob,
   markTechnicalJobDispatched,
@@ -38,13 +38,13 @@ import {
   reconcileTechnicalDesignRun,
   finishTechnicalDesignJob,
   getTechnicalDesignJobForDraft,
-} from "../../../server/services/technical-design-jobs.service";
+} from "../../../server/services/agent/implementation/technical-design-jobs.service";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 // Successful handoff fixtures must include authoritative implementation usage.
 async function settleImplementation(client: ReturnType<typeof localClient>, id: string, owner: string) {
-  const { budgetResponse } = await import("../../../server/services/design-budget.service");
+  const { budgetResponse } = await import("../../../server/services/agent/budget/budget.service");
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
   await budgetResponse({ aiProvider: "responses", planningInputTokenBound: 1050000, aiMaxOutputTokens: 8192, aiModel: "gpt-5.4", providerBaseUrl: "https://api.openai.com/v1", aiApiKey: "fake" }, client, id, owner, "implementation", { model: "gpt-5.4", input: [] }, async () => new Response(JSON.stringify({
     id: "resp_fixture", model: "gpt-5.4", service_tier: "default", status: "completed",
@@ -625,7 +625,7 @@ function implementGallery(context: Awaited<ReturnType<typeof claimTechnicalDesig
           RUNNER_TEMP: directory,
           GITHUB_WORKSPACE: directory,
           TECHNICAL_EXECUTION_PROMPT_FILE: resolve(
-            "server/utils/agent/prompts/execute-technical-instructions.ts",
+            "server/utils/agent/agents/prompts/execute-technical-instructions.ts",
           ),
         },
       },

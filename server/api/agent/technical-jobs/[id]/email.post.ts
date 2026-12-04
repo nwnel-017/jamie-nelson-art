@@ -3,15 +3,15 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
 import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
-import { requireDesignRequestId } from "@server/utils/agent/request-id";
-import { readAgentBody } from "@server/utils/agent/read-body";
-import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
+import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
+import { readAgentBody } from "@server/utils/agent/http/read-body";
+import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
 import {
   getResultEmail,
   saveResultEmail,
   markResultEmailSent,
   resultEmailSchema,
-} from "@server/services/design-result-email.service";
+} from "@server/services/agent/implementation/result-email.service";
 
 const emailRequest = z.discriminatedUnion("action", [
   z.object({ action: z.literal("read") }).strict(),

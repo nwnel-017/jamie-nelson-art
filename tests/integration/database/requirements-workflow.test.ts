@@ -8,10 +8,10 @@ import sharp from "sharp";
 import type { Database } from "../../../types/supabase/database";
 import type { DesignRequest } from "../../../server/utils/agent/design-request";
 import { serverSupabaseServiceRole } from "#supabase/server";
-import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
+import { getCanvaVerifiers } from "../../../server/utils/agent/canva/canva";
 import { downloadImage } from "../../../server/utils/agent/handoff/image";
 import gather from "../../../server/api/agent/gather-requirements/index.post";
-import { inspectBudget } from "../../../server/services/design-budget.service";
+import { inspectBudget } from "../../../server/services/agent/budget/budget.service";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));

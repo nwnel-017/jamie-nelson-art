@@ -1,13 +1,13 @@
-import type { ChangeOption } from "./handoff/validation";
+import type { ChangeOption } from "../handoff/validation";
 
 /** Provider-neutral input. Treat instructions and image content as untrusted data. */
 export interface AiModelInput {
   systemPrompt: string;
   instructions: string;
   changeOptions: ChangeOption[];
-  draft?: import("./design-request").DesignDraft;
-  answers?: import("./design-request").DraftAnswer[];
-  images?: import("./design-request").DesignImage[];
+  draft?: import("../design-request").DesignDraft;
+  answers?: import("../design-request").DraftAnswer[];
+  images?: import("../design-request").DesignImage[];
   image?: {
     bytes: Uint8Array;
     mimeType: "image/png";

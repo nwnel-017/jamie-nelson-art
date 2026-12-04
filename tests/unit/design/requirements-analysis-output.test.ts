@@ -1,8 +1,8 @@
-import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { VerificationAgent } from "../../../server/utils/agent/agents/verification-agent";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { AiModelAdapter } from "../../../server/utils/agent/ai-model";
+import { AiModelAdapter } from "../../../server/utils/agent/models/ai-model";
 
 test("verification rejects model output with executable fields or forged readiness", async () => {
   const result = {

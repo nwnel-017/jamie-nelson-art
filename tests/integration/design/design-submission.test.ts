@@ -9,21 +9,21 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, test, vi } from "vitest";
-import { gatherRequirements } from "../../../server/services/gather-requirements.service";
+import { gatherRequirements } from "../../../server/services/agent/requirements/gather-requirements.service";
 import {
   getCanvaVerifiers,
   type CanvaVerifiers,
-} from "../../../server/utils/agent/canva";
+} from "../../../server/utils/agent/canva/canva";
 import { designRequestResponse } from "../../../server/utils/agent/design-request";
 import {
   HandoffError,
   agentRequestError,
-} from "../../../server/utils/agent/errors";
+} from "../../../server/utils/agent/http/errors";
 import {
   validateAgentHandoff,
   validateGatherRequirements,
 } from "../../../server/utils/agent/handoff/submission-validation";
-import { readAgentBody } from "../../../server/utils/agent/read-body";
+import { readAgentBody } from "../../../server/utils/agent/http/read-body";
 import { requireCanvaUser } from "../../../server/utils/auth/requireCanvaUser";
 import type { Database } from "../../../types/supabase/database";
 

@@ -1,9 +1,9 @@
-import type { AiModel, AiModelInput } from "./ai-model";
+import type { AiModel, AiModelInput } from "../models/ai-model";
 import {
   parseVerificationResult,
   type VerificationResult,
-} from "./design-request";
-import { HandoffError } from "./errors";
+} from "../design-request";
+import { HandoffError } from "../http/errors";
 import { VERIFICATION_SYSTEM_PROMPT } from "./prompts/verification";
 
 export type VerificationInput = Omit<AiModelInput, "systemPrompt">;

@@ -1,7 +1,7 @@
 import { getHeader, type H3Event } from "h3";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
-import { HandoffError } from "@server/utils/agent/errors";
+import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   PLANNING_WORKFLOW,
   type PlanningConfig,
