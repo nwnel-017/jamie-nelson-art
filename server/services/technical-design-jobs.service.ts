@@ -3,6 +3,10 @@ import { budgetStopMessage } from "./design-budget.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
 import { HandoffError } from "@server/utils/agent/errors";
+import {
+  requirePlanningPullRequest,
+  type PlanningConfig,
+} from "@server/utils/agent/planning/github-planning";
 
 type Client = SupabaseClient<Database>;
 export type TechnicalDesignJob =
@@ -137,6 +141,26 @@ export async function finishTechnicalDesignJob(
       "PLANNING_JOB_CONFLICT",
     );
   return { success: true };
+}
+
+export async function recordTechnicalDesignPublication(
+  supabase: Client,
+  jobId: string,
+  run: PlanningRun,
+  publication: { prNumber: number; head: string },
+  config: PlanningConfig,
+) {
+  const { job } = await workerBudget(supabase, jobId, run, true);
+  await requirePlanningPullRequest(config, { ...publication, designId: job.design_request_id });
+  const { data, error } = await supabase.rpc("record_technical_design_publication", {
+    p_job_id: jobId,
+    p_run_id: run.runId,
+    p_run_attempt: run.runAttempt,
+    p_pr_number: publication.prNumber,
+    p_head_sha: publication.head,
+  });
+  if (error) throw new HandoffError(500, "Could not record the design pull request.");
+  if (!data) throw new HandoffError(409, "This workflow cannot change the recorded design pull request.");
 }
 
 export async function failTechnicalDesignJob(

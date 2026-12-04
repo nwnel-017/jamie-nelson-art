@@ -12,13 +12,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-test("preparation separates trusted instructions from review and repair data", (t) => {
+test("preparation separates trusted instructions from review data", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "verification-prepare-"));
   t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const source = join(directory, "source");
   const temporary = join(directory, "temporary");
   mkdirSync(source);
-  mkdirSync(join(temporary, "design-repair"), { recursive: true });
+  mkdirSync(temporary);
   const git = (...args) => {
     const result = spawnSync("git", ["-C", source, ...args], {
       encoding: "utf8",
@@ -61,10 +61,10 @@ test("preparation separates trusted instructions from review and repair data", (
       },
     }),
   );
-  const run = (mode, passed = "false") => {
+  const run = () => {
     const result = spawnSync(
       process.execPath,
-      ["scripts/prepare-design-review.mjs", mode],
+      ["scripts/prepare-design-review.mjs"],
       {
         encoding: "utf8",
         env: {
@@ -72,17 +72,16 @@ test("preparation separates trusted instructions from review and repair data", (
           GITHUB_WORKSPACE: directory,
           RUNNER_TEMP: temporary,
           BASE_REF: "master",
-          CHECKS_PASSED: passed,
         },
       },
     );
     assert.equal(result.status, 0, result.stderr);
     return readFileSync(
-      join(temporary, `${mode}-codex-home/config.toml`),
+      join(temporary, "review-codex-home/config.toml"),
       "utf8",
     );
   };
-  const review = run("review");
+  const review = run();
   assert.match(review, /developer_instructions = "You are reviewing/);
   assert.equal(review.includes("Updated"), false);
   assert.match(review, /mcp_servers.playwright/);
@@ -101,37 +100,19 @@ test("preparation separates trusted instructions from review and repair data", (
   assert.match(diff, /\+Updated/);
   assert.equal(diff.includes("You are reviewing"), false);
 
-  for (const [passed, file, report] of [
-    ["false", "verification-ci.log", "Build failed"],
-    ["true", "implementation-review.json", '{"findings":["Broken link"]}'],
-  ]) {
-    writeFileSync(join(temporary, "design-repair", file), report);
-    const config = run("repair", passed);
-    assert.match(config, /developer_instructions = "You are repairing/);
-    assert.equal(config.includes(report), false);
-    const request = readFileSync(
-      join(temporary, "design-repair/prompt.txt"),
-      "utf8",
-    );
-    assert.ok(request.endsWith(report));
-    assert.equal(request.includes("You are repairing"), false);
-    assert.match(request, /Make gallery blue/);
-  }
   unlinkSync(join(approvedDirectory, "design.png"));
-  for (const mode of ["review", "repair"]) {
-    const result = spawnSync(
-      process.execPath,
-      ["scripts/prepare-design-review.mjs", mode],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          GITHUB_WORKSPACE: directory,
-          RUNNER_TEMP: temporary,
-          BASE_REF: "master",
-        },
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/prepare-design-review.mjs"],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_WORKSPACE: directory,
+        RUNNER_TEMP: temporary,
+        BASE_REF: "master",
       },
-    );
-    assert.notEqual(result.status, 0);
-  }
+    },
+  );
+  assert.notEqual(result.status, 0);
 });

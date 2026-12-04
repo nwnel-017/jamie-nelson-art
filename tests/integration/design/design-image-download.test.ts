@@ -9,7 +9,7 @@ import {
   readImageBytes,
   validatePng,
 } from "../../../server/utils/agent/handoff/image";
-import { MAX_IMAGE_BYTES } from "../../../server/utils/agent/handoff/validation";
+import { MAX_IMAGE_BYTES } from "../../../server/utils/agent/handoff/image-limits";
 
 let png: Buffer;
 

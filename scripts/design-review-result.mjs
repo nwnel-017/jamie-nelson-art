@@ -27,7 +27,18 @@ if (process.argv[1]?.endsWith('/design-review-result.mjs')) {
   const evidence = audit.trim() ? audit.trim().split('\n').map(line => JSON.parse(line)) : [];
   const { review, findings } = reviewOutcome(JSON.parse(bytes), process.env.EXPECTED_SHA, evidence);
   await appendFile(process.env.GITHUB_OUTPUT, `findings=${findings}\n`);
-  await writeFile(join(process.env.RUNNER_TEMP, 'inspection-report.md'), `# Design inspection\n\nCommit: ${review.inspection.commit}\n\nStatus: ${review.inspection.status}\n\n${review.inspection.report}\n\nPages:\n${review.inspection.pages.map(page => `- ${page}`).join('\n')}\n`);
+  const report = [
+    '# Design inspection',
+    `Commit: ${review.inspection.commit}`,
+    `Status: ${review.inspection.status}`,
+    review.inspection.report,
+    '## Inspected pages',
+    review.inspection.pages.map(page => `- ${page}`).join('\n'),
+    '## Blocking findings',
+    ...review.findings.map(finding => `${finding.file}:${finding.line}\n\n${finding.evidence}\n\n${finding.recommendation}`),
+  ];
+  if (!review.findings.length) report.push('None reported.');
+  await writeFile(join(process.env.RUNNER_TEMP, 'inspection-report.md'), `${report.join('\n\n')}\n`);
   if (review.inspection.status !== 'complete') throw new Error('Browser inspection is incomplete; human attention required');
 }
 

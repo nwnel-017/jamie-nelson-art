@@ -117,7 +117,7 @@ export async function budgetResponse(
   client: SupabaseClient<Database>,
   id: string,
   owner: string,
-  stage: "analysis" | "clarification" | "implementation" | "verification" | "repair",
+  stage: "analysis" | "clarification" | "implementation" | "verification",
   body: Record<string, unknown>,
   request: typeof fetch = fetch,
   workerScope?: string,

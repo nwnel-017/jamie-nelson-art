@@ -38,6 +38,8 @@ export type Database = {
           status: string
           github_run_id: string | null
           github_run_attempt: number | null
+          published_pr_number: number | null
+          published_head_sha: string | null
           result_email: Json | null
           email_sent_at: string | null
           error: string | null
@@ -56,6 +58,8 @@ export type Database = {
           status?: string
           github_run_id?: string | null
           github_run_attempt?: number | null
+          published_pr_number?: number | null
+          published_head_sha?: string | null
           result_email?: Json | null
           email_sent_at?: string | null
           error?: string | null
@@ -74,6 +78,8 @@ export type Database = {
           status?: string
           github_run_id?: string | null
           github_run_attempt?: number | null
+          published_pr_number?: number | null
+          published_head_sha?: string | null
           result_email?: Json | null
           email_sent_at?: string | null
           error?: string | null
@@ -436,6 +442,7 @@ export type Database = {
       reserve_technical_design_job: { Args: { p_request_id: string; p_user_id: string; p_repository_sha: string; p_prompt_version: string; p_model: string }; Returns: Json }
       record_technical_design_job_dispatch: { Args: { p_job_id: string; p_run_id: string | null; p_failed: boolean }; Returns: undefined }
       claim_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: Json }
+      record_technical_design_publication: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_pr_number: number; p_head_sha: string }; Returns: boolean }
       finish_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: boolean }
       fail_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_error: string }; Returns: boolean }
       reserve_design_analysis: { Args: { p_request_id: string; p_user_id: string; p_submission_id: string; p_base_version: number; p_payload_hash: string; p_limit: number }; Returns: Json }

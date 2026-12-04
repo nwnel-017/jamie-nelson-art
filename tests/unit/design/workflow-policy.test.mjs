@@ -11,17 +11,16 @@ const workflow = parse(
     "utf8",
   ),
 );
+const ci = parse(
+  readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8"),
+);
 const jobs = workflow.jobs;
 const needs = {
   checks: { result: "success", outputs: { passed: "true" } },
   review: { result: "success", outputs: { findings: "0" } },
-  repair: { result: "skipped" },
-  "publish-repair": { result: "skipped" },
 };
-function condition(expression, state = needs, count = 0) {
+function condition(expression, state = needs) {
   const code = expression
-    .replace(/always\(\)/g, "true")
-    .replace(/inputs\.repair_count/g, String(count))
     .replace(/needs\.([\w-]+)\.(outputs\.\w+|result)/g, (_, name, path) =>
       JSON.stringify(
         path.split(".").reduce((value, key) => value?.[key], state[name]) ?? "",
@@ -41,98 +40,42 @@ const state = (changes) =>
     ]),
   );
 
-test("verification checks are mandatory and model execution is isolated from publishing", () => {
+test("ordinary CI and Design verification run the same code checks without production credentials", () => {
+  const ordinary = ci.jobs.test.steps.find(step => step.run?.includes("check-repository.sh"));
+  const design = jobs.checks.steps.find(step => step.run?.includes("check-repository.sh"));
+  assert.equal(ordinary.run, "bash scripts/check-repository.sh");
+  assert.equal(design.run, "bash ../control/scripts/check-repository.sh");
+  assert.equal(design["working-directory"], "source");
+  assert.equal(jobs.checks.environment, undefined);
+  assert.equal(jobs.checks.permissions["id-token"], undefined);
+});
+
+test("verification hands off after failed checks or blocking findings", () => {
+  const status = jobs["verification-status"];
+  const eligible = status.steps.find(step => step.id === "control").if;
+  assert.equal(condition(eligible), true);
+  for (const changes of [
+    { checks: { outputs: { passed: "false" } } },
+    { review: { outputs: { findings: "1" } } },
+    { review: { result: "failure" } },
+  ]) {
+    assert.equal(condition(eligible, state(changes)), false);
+  }
+  assert.equal(jobs.repair, undefined);
+  assert.equal(jobs["publish-repair"], undefined);
+  assert.equal(jobs["inspection-link"], undefined);
+  assert.equal(workflow.concurrency["cancel-in-progress"], false);
+});
+
+test("bot verification is allowed and generated code stays inside an isolated container", () => {
   assert.deepEqual(jobs.review.permissions, {
     contents: "read",
     actions: "read",
     "id-token": "write",
   });
-  assert.deepEqual(jobs.repair.permissions, {
-    contents: "read",
-    actions: "read",
-    "id-token": "write",
-  });
-  const notification = parse(
-    readFileSync(
-      new URL(
-        "../../../.github/workflows/notify-design-result.yml",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
-  assert.deepEqual(notification.on.workflow_run.types, ["completed"]);
-  const implementation = parse(
-    readFileSync(
-      new URL(
-        "../../../.github/workflows/implement-design.yml",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
-  assert.deepEqual(notification.on.workflow_run.workflows, [
-    implementation.name,
-    workflow.name,
-  ]);
-  assert.equal(notification.jobs.notify.permissions.deployments, "read");
-  assert.equal(notification.jobs.notify.permissions["id-token"], "write");
-  assert.equal(notification.jobs.notify.permissions.statuses, "read");
-  assert.ok(Object.hasOwn(notification.on, "status"));
-  assert.equal(
-    notification.jobs.notify.steps[0].with.ref,
-    "${{ github.workflow_sha }}",
-  );
-  assert.equal(workflow.concurrency["cancel-in-progress"], false);
-});
-
-test("notification requires clean checks, clean review, and no repair publication", () => {
-  assert.equal(condition(jobs.ready.if), true);
-  for (const changes of [
-    { checks: { outputs: { passed: "false" } } },
-    { review: { outputs: { findings: "1" } } },
-    { review: { result: "failure" } },
-    { repair: { result: "success" } },
-    { "publish-repair": { result: "failure" } },
-  ]) {
-    assert.equal(condition(jobs.ready.if, state(changes)), false);
-  }
-});
-
-test("repair runs only for reported failure and stops after two attempts", () => {
-  assert.equal(condition(jobs.repair.if), false);
-  for (const changes of [
-    { checks: { outputs: { passed: "false" } } },
-    { review: { outputs: { findings: "1" } } },
-  ]) {
-    for (const count of [0, 1])
-      assert.equal(condition(jobs.repair.if, state(changes), count), true);
-    assert.equal(condition(jobs.repair.if, state(changes), 2), false);
-    assert.equal(
-      condition(jobs["human-attention"].if, state(changes), 2),
-      true,
-    );
-  }
-  assert.equal(
-    condition(jobs.repair.if, state({ review: { result: "failure" } })),
-    false,
-  );
-  assert.equal(
-    condition(
-      jobs["human-attention"].if,
-      state({ "publish-repair": { result: "failure" } }),
-    ),
-    true,
-  );
-});
-
-test("bot verification is allowed and generated code stays inside an isolated container", () => {
-  for (const name of ["review", "repair"]) {
-    const action = jobs[name].steps.find((step) =>
-      step.uses?.startsWith("openai/"),
-    );
-    assert.equal(action.with["allow-bot-users"], "github-actions[bot]");
-  }
+  const action = jobs.review.steps.find(step => step.uses?.startsWith("openai/"));
+  assert.equal(action.with["allow-bot-users"], "github-actions[bot]");
+  assert.equal(action.with.sandbox, "read-only");
   const build = jobs.review.steps.find(
     (step) => step.name === "Build fixture app inside an isolated container",
   ).run;
@@ -159,35 +102,46 @@ test("bot verification is allowed and generated code stays inside an isolated co
     ),
     false,
   );
-  assert.match(jobs["inspection-link"].if, /report_uploaded != ''/);
+
 });
 
-test('review and repair use scoped budget transport and retain stopped repair work', () => {
-  for (const stage of ['review', 'repair']) {
-    const action = jobs[stage].steps.find(step => step.uses?.startsWith('openai/'));
-    assert.equal(action.with['codex-version'], '0.169.0');
-    assert.equal(action.with['openai-api-key'], '${{ steps.budget.outputs.token }}');
-    assert.match(action.with['responses-api-endpoint'], /verification-responses$/);
-    assert.doesNotMatch(action.with['codex-args'], /features\.|agents\./);
-    assert.ok(jobs[stage].steps.some(step => step.run?.includes('verification-complete')));
-  }
-  assert.equal(jobs.repair.steps.find(step => step.id === 'patch').if, 'always()');
-  assert.equal(jobs.repair.steps.find(step => step.name === 'Upload repair patch').if, 'always()');
+test("review uses scoped budget transport", () => {
+  const action = jobs.review.steps.find(step => step.uses?.startsWith("openai/"));
+  assert.equal(action.with["codex-version"], "0.169.0");
+  assert.equal(action.with["openai-api-key"], "${{ steps.budget.outputs.token }}");
+  assert.match(action.with["responses-api-endpoint"], /verification-responses$/);
+  assert.doesNotMatch(action.with["codex-args"], /features\.|agents\./);
+  assert.ok(jobs.review.steps.some(step => step.run?.includes("verification-complete")));
 });
 
-test('verification publishes pass/fail status on the exact reviewed SHA', t => {
-  const step = jobs['verification-status'].steps[0];
-  assert.equal(step.env.HEAD_SHA, '${{ needs.checks.outputs.head_sha }}');
-  const dir = mkdtempSync(join(tmpdir(), 'verification-status-'));
+test("verification links the review run from the exact reviewed SHA", t => {
+  const step = jobs["verification-status"].steps.find(step => step.id === "status");
+  assert.match(step.env.HEAD_SHA, /outputs\.head_sha/);
+  const dir = mkdtempSync(join(tmpdir(), "verification-status-"));
   t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const output = join(dir, 'args');
-  writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n');
-  chmodSync(join(dir, 'gh'), 0o755);
-  for (const [passed, findings, ready, expected] of [['true', '0', 'success', 'success'], ['false', '0', 'success', 'failure'], ['true', '1', 'success', 'failure'], ['true', '0', 'failure', 'failure']]) {
-    const result = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TEST_ARGS: output, HEAD_SHA: 'a'.repeat(40), CHECKS_RESULT: 'success', CHECKS_PASSED: passed, REVIEW_RESULT: 'success', FINDINGS: findings, READY_RESULT: ready, GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '123' } });
-    assert.equal(result.status, 0, result.stderr);
-    const args = readFileSync(output, 'utf8');
-    assert.match(args, new RegExp(`statuses/${'a'.repeat(40)}`));
-    assert.match(args, new RegExp(`state=${expected}`));
+  const output = join(dir, "args");
+  writeFileSync(join(dir, "gh"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n');
+  chmodSync(join(dir, "gh"), 0o755);
+  const head = "a".repeat(40);
+  for (const verdict of ["success", "failure", "skipped"]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        TEST_ARGS: output,
+        HEAD_SHA: head,
+        READY_RESULT: verdict,
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_STEP_SUMMARY: join(dir, "summary"),
+        GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_RUN_ID: "123",
+      },
+    });
+    assert.equal(result.status, verdict === "success" ? 0 : 1, result.stderr);
+    const args = readFileSync(output, "utf8");
+    assert.ok(args.includes(`statuses/${head}`));
+    assert.ok(args.includes(`state=${verdict === "success" ? "success" : "failure"}`));
+    assert.ok(args.includes("target_url=https://github.com/owner/repo/actions/runs/123"));
   }
 });

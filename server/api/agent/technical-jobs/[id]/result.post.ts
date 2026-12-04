@@ -9,9 +9,15 @@ import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
 import {
   finishTechnicalDesignJob,
   failTechnicalDesignJob,
+  recordTechnicalDesignPublication,
 } from "@server/services/technical-design-jobs.service";
 
 const resultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("published"),
+    prNumber: z.number().int().positive().safe(),
+    head: z.string().regex(/^[0-9a-f]{40}$/),
+  }).strict(),
   z
     .object({
       status: z.literal("completed"),
@@ -35,7 +41,9 @@ export default defineEventHandler(async (event) => {
         "Provide a valid design implementation outcome.",
       );
     const supabase = serverSupabaseServiceRole<Database>(event);
-    if (result.data.status === "completed") {
+    if (result.data.status === "published") {
+      await recordTechnicalDesignPublication(supabase, jobId, worker, result.data, config);
+    } else if (result.data.status === "completed") {
       await finishTechnicalDesignJob(
         supabase,
         jobId,

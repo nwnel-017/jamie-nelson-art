@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 
 type BrowserTools = {
   page: Page;
@@ -135,8 +135,13 @@ async function capture(tools: BrowserTools) {
   });
 }
 
-test("screenshots record visual evidence for the current page and commit", async ({ tools }) => {
+test("screenshots retain visual evidence for the current page and commit", async ({ tools }, testInfo) => {
   await capture(tools);
+  const evidence = testInfo.outputPath("browser");
+  const screenshots = (await readdir(evidence)).filter(file => file.endsWith(".png"));
+  expect(screenshots).toHaveLength(1);
+  const pixels = await readFile(path.join(evidence, screenshots[0]!));
+  expect(pixels.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
 });
 
 test("console output cannot forge the page recorded in visual evidence", async ({ tools }) => {

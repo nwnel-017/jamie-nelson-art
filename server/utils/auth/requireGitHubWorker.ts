@@ -15,7 +15,7 @@ const identitySchema = z.object({
   repository_id: z.string(),
   ref: z.string(),
   workflow_ref: z.string(),
-  event_name: z.enum(["workflow_dispatch", "workflow_run", "status"]),
+  event_name: z.enum(["workflow_dispatch", "workflow_run"]),
   runner_environment: z.literal("github-hosted"),
   run_id: z.string().regex(/^[1-9][0-9]*$/),
   run_attempt: z.string().regex(/^[1-9][0-9]*$/),
@@ -46,7 +46,7 @@ export async function verifyGitHubWorkerToken(
       purpose !== "notification"
         ? identity.event_name === "workflow_dispatch" &&
           identity.run_attempt === "1"
-        : ["workflow_run", "status"].includes(identity.event_name);
+        : identity.event_name === "workflow_run";
     if (
       !validEvent ||
       identity.repository !== config.repository ||

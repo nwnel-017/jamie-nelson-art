@@ -596,7 +596,7 @@ async function implementationJob(db: ReturnType<typeof client>, id: string, run 
     return job;
 }
 
-it('review and repair share the design token allowance and reject completed worker tokens', async () => {
+it('Design verification shares the design token allowance and rejects completed worker tokens', async () => {
   vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
   vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
   const db = client();
@@ -604,6 +604,11 @@ it('review and repair share the design token allowance and reject completed work
   let server: ReturnType<typeof createServer> | undefined;
   try {
     const job = await implementationJob(db, id);
+    const publication = await db.rpc('record_technical_design_publication', {
+      p_job_id: job.id, p_run_id: '44', p_run_attempt: 1, p_pr_number: 7, p_head_sha: 'a'.repeat(40),
+    });
+    expect(publication.error).toBeNull();
+    expect(publication.data).toBe(true);
     await createChatModel(chatConfig, db, id, 'budget-owner', 'analysis', async () => provider()).generate(input);
     await createChatModel(chatConfig, db, id, 'budget-owner', 'clarification', async () => provider()).generate(input);
     const { generateKeyPair, exportJWK, SignJWT } = await import('jose');
@@ -619,6 +624,9 @@ it('review and repair share the design token allowance and reject completed work
       return new Response(JSON.stringify({ id: 'resp_review', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }));
     });
     await budgetResponse({ ...config, aiModel: 'gpt-5.4' }, db, id, 'budget-owner', 'implementation', { model: 'gpt-5.4', input: [] });
+    const completion = await db.rpc('finish_technical_design_job', { p_job_id: job.id, p_run_id: '44', p_run_attempt: 1 });
+    expect(completion.error).toBeNull();
+    expect(completion.data).toBe(true);
     vi.mocked(serverSupabaseServiceRole).mockReturnValue(db);
     vi.stubGlobal('setHeader', () => {});
     vi.stubGlobal('useRuntimeConfig', () => ({ ...config, planningGithubToken: 'fake', planningRepository: 'owner/project', planningRepositoryId: '123', planningWorkflowRef: 'trusted', planningSourceRef: 'master', planningBackendUrl: 'https://backend.test', planningCodexModel: 'gpt-5.4' }));
@@ -627,24 +635,23 @@ it('review and repair share the design token allowance and reject completed work
     const send = (token: string, jobId = job.id) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${jobId}/responses`, {
       method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }),
     });
-    for (const [runId, stage] of [['45', 'verification'], ['45', 'repair'], ['46', 'verification']] as const) {
-      const scope = { runId, runAttempt: 1, stage, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
-      const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: runId, run_attempt: '1' })
-        .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
-      const budgetRequest = (action: string, extra = {}) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, stage, head: scope.head, contextRunId: '44', prNumber: 7, ...extra }) });
-      expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
-      expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
-      const authorization = await budgetRequest('authorize');
-      expect(authorization.status).toBe(200);
-      const { token } = await authorization.json();
-      expect((await send(token, randomUUID())).status).toBe(401);
-      expect((await send(token)).status).toBe(200);
-      expect((await budgetRequest('complete')).status).toBe(200);
-      if (stage === 'repair') expect((await budgetRequest('dispatch')).status).toBe(200);
-      expect((await send(token)).status).not.toBe(200);
-    }
-    expect(calls).toBe(4);
-    expect(await inspectBudget(db, { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'running', reservation: null, spent_tokens: 2260, stages: { analysis: { spent_tokens: 1100 }, clarification: { spent_tokens: 1100 }, implementation: { spent_tokens: 15 }, verification: { spent_tokens: 30 }, repair: { spent_tokens: 15 } } });
+    const head = 'a'.repeat(40);
+    const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: '45', run_attempt: '1' })
+      .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
+    const budgetRequest = (action: string, extra = {}) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, stage: 'verification', head, contextRunId: '44', prNumber: 7, ...extra }) });
+    expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
+    expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
+    expect((await budgetRequest('authorize', { stage: 'repair' })).status).toBe(422);
+    expect((await budgetRequest('dispatch')).status).toBe(422);
+    const authorization = await budgetRequest('authorize');
+    expect(authorization.status).toBe(200);
+    const { token } = await authorization.json();
+    expect((await send(token, randomUUID())).status).toBe(401);
+    expect((await send(token)).status).toBe(200);
+    expect((await budgetRequest('complete')).status).toBe(200);
+    expect((await send(token)).status).not.toBe(200);
+    expect(calls).toBe(2);
+    expect(await inspectBudget(db, { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'running', reservation: null, spent_tokens: 2230, stages: { analysis: { spent_tokens: 1100 }, clarification: { spent_tokens: 1100 }, implementation: { spent_tokens: 15 }, verification: { spent_tokens: 15 } } });
   } finally {
     server?.closeAllConnections();
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
@@ -652,14 +659,19 @@ it('review and repair share the design token allowance and reject completed work
   }
 });
 
-it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'rerun-no-call'] as const)('review/repair %s stops truthfully without resetting or forwarding unauthorized work', async mode => {
+it.each(['missing', 'no-call', 'exhausted', 'overlap'] as const)('Design verification %s stops truthfully without resetting or forwarding unauthorized work', async mode => {
   const { authorizeVerification, verificationBudget } = await import('../../../server/services/design-worker-budget.service');
-  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', mode === 'exhausted' ? '1050030' : mode === 'repair-exhausted' ? '1050045' : '2000000');
+  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', mode === 'exhausted' ? '1050030' : '2000000');
   vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
   const db = client(); const id = await update(db);
   let server: ReturnType<typeof createServer> | undefined;
   try {
     const job = await implementationJob(db, id);
+    const publication = await db.rpc('record_technical_design_publication', {
+      p_job_id: job.id, p_run_id: '44', p_run_attempt: 1, p_pr_number: 7, p_head_sha: 'a'.repeat(40),
+    });
+    expect(publication.error).toBeNull();
+    expect(publication.data).toBe(true);
     const transport = fetch;
     let calls = 0; let release!: () => void; let entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -671,15 +683,18 @@ it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'reru
         ...(mode === 'missing' && calls > 1 ? {} : { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }) }));
     });
     await budgetResponse({ ...config, aiModel: 'gpt-5.4' }, db, id, 'budget-owner', 'implementation', { model: 'gpt-5.4', input: [] });
+    const completion = await db.rpc('finish_technical_design_job', { p_job_id: job.id, p_run_id: '44', p_run_attempt: 1 });
+    expect(completion.error).toBeNull();
+    expect(completion.data).toBe(true);
     vi.mocked(serverSupabaseServiceRole).mockReturnValue(db); vi.stubGlobal('setHeader', () => {}); vi.stubGlobal('useRuntimeConfig', () => config);
     server = createServer(toNodeListener(createApp().use(createRouter().post('/jobs/:id/responses', verificationResponses))));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    const scope = { runId: '45', runAttempt: 1, stage: 'verification' as 'verification' | 'repair', head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
+    const scope = { runId: '45', runAttempt: 1, stage: 'verification' as const, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
     const send = (token: string) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/responses`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }) });
     if (mode === 'exhausted') {
       await expect(authorizeVerification(db, job.id, scope, config.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
     } else {
-      let { token } = await authorizeVerification(db, job.id, scope, config.planningInputTokenBound);
+      const { token } = await authorizeVerification(db, job.id, scope, config.planningInputTokenBound);
       if (mode === 'overlap') {
         const pending = send(token); await active;
         try {
@@ -692,22 +707,13 @@ it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'reru
         expect(calls).toBe(2); return;
       }
       if (mode !== 'no-call') expect((await send(token)).status).toBe(mode === 'missing' ? 422 : 200);
-      if (mode === 'repair-exhausted' || mode === 'rerun-no-call') {
-        await verificationBudget(db, job.id, scope, 'complete');
-        if (mode === 'repair-exhausted') {
-          scope.stage = 'repair';
-          await expect(authorizeVerification(db, job.id, scope, config.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-        } else {
-          scope.runId = '46'; ({ token } = await authorizeVerification(db, job.id, scope, config.planningInputTokenBound));
-          await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-        }
-      } else await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+      await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
       expect((await send(token)).status).toBe(422);
     }
-    expect(calls).toBe(['missing', 'repair-exhausted', 'rerun-no-call'].includes(mode) ? 2 : 1);
+    expect(calls).toBe(mode === 'missing' ? 2 : 1);
     expect(await inspectBudget(db, { p_id: id, p_owner: 'budget-owner' })).toMatchObject({ status: 'stopped', reservation: mode === 'missing' ? { stage: 'verification' } : null });
     expect((await getRequestWithDraft(db, id, 'budget-owner')).budget_status).toBe('stopped');
-    await expect(authorizeVerification(db, job.id, { ...scope, runId: '47', stage: 'repair' }, config.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
+    await expect(authorizeVerification(db, job.id, { ...scope, runId: '47' }, config.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
   } finally {
     server?.closeAllConnections(); if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     await db.from('design_requests').delete().eq('id', id);

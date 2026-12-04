@@ -17,6 +17,8 @@ const config: PlanningConfig = {
   promptVersion: "image-implementation-v1",
   model: "configured-model",
 };
+const designId = "12345678-1234-4234-8234-123456789abc";
+const designRef = `refs/heads/agent/design-${designId}`;
 
 const code = (expected: string) => (error: unknown) =>
   error instanceof HandoffError && error.code === expected;
@@ -30,6 +32,8 @@ const json = (data: unknown, status = 200) =>
 test("GitHub resolves a pinned commit and dispatches only the configured workflow with a job ID", async () => {
   const sha = "a".repeat(40);
   const resolve: typeof fetch = async (url, options) => {
+    if (String(url).endsWith(`/git/ref/${designRef.slice(5)}`))
+      return json({}, 404);
     assert.equal(
       String(url),
       "https://api.github.com/repos/owner/project/commits/master",
@@ -37,7 +41,7 @@ test("GitHub resolves a pinned commit and dispatches only the configured workflo
     assert.equal(options?.redirect, "error");
     return json({ sha });
   };
-  assert.equal(await resolvePlanningCommit(config, resolve), sha);
+  assert.equal(await resolvePlanningCommit(config, designId, resolve), sha);
   const dispatch: typeof fetch = async (url, options) => {
     assert.equal(
       String(url),
@@ -60,6 +64,14 @@ test("GitHub resolves a pinned commit and dispatches only the configured workflo
       runId: "456",
     },
   );
+});
+
+test("Implementation is pinned to the existing Design branch instead of the configured source", async () => {
+  const sha = "b".repeat(40);
+  assert.equal(await resolvePlanningCommit(config, designId, async (url) => {
+    assert.equal(String(url), `https://api.github.com/repos/owner/project/git/ref/${designRef.slice(5)}`);
+    return json({ ref: designRef, object: { sha } });
+  }), sha);
 });
 
 test("uncertain GitHub dispatches never automatically retry and explicit rejections stay distinct", async () => {
@@ -91,7 +103,7 @@ test("uncertain GitHub dispatches never automatically retry and explicit rejecti
     code("DISPATCH_FAILED"),
   );
   await assert.rejects(
-    resolvePlanningCommit(config, async () => json({ sha: "branch" })),
+    resolvePlanningCommit(config, designId, async () => json({ sha: "branch" })),
     code("SOURCE_UNAVAILABLE"),
   );
 });

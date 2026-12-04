@@ -185,7 +185,11 @@ export async function verificationAction(action, env = process.env, request = fe
   }
 }
 
-// Completion remains a workflow handoff outcome, not verified PR progress.
+export async function recordPublication({ prNumber, head }, env = process.env, request = fetch) {
+  await backendPost(workerContext(env), "result", { status: "published", prNumber, head }, env, request);
+}
+
+// Completion remains an implementation handoff outcome.
 export async function reportResult(env = process.env, request = fetch) {
   const context = workerContext(env);
   await backendPost(context, "result", {
@@ -205,7 +209,6 @@ if (
     complete: completeBudget,
     "verification-authorize": () => verificationAction("authorize"),
     "verification-complete": () => verificationAction("complete"),
-    "verification-dispatch": () => verificationAction("dispatch"),
     "review-dispatch": () => backendPost(workerContext(process.env), "budget", { action: "dispatch" }, process.env, fetch),
   };
   const command = commands[process.argv[2]];

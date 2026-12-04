@@ -12,10 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import {
-  notifyDesignResult,
-  notifyPreviewStatus,
-} from "../../../scripts/notify-design-result.mjs";
+import { notifyDesignResult } from "../../../scripts/notify-design-result.mjs";
 import {
   getResultEmail,
   saveResultEmail,
@@ -37,7 +34,9 @@ import {
   failTechnicalDesignJob,
   reconcileTechnicalDesignRun,
   finishTechnicalDesignJob,
+  recordTechnicalDesignPublication,
   getTechnicalDesignJobForDraft,
+  recordTechnicalDesignPublication,
 } from "../../../server/services/technical-design-jobs.service";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -135,6 +134,56 @@ async function createReadyDraft(
     },
   });
 }
+
+test("a failed Implementation keeps its verified publication for handoff", async () => {
+  const client = localClient();
+  const userId = `technical-publication-${randomUUID()}`;
+  const design = await createDesignRequest(client, userId);
+  const config = {
+    token: "test-token",
+    repository: "owner/repository",
+    repositoryId: "123",
+    workflowRef: "master",
+    sourceRef: "master",
+    backendUrl: "https://backend.example",
+    model: "gpt-5.4",
+    promptVersion: "image-implementation-v1",
+  };
+  const head = "b".repeat(40);
+  try {
+    const ready = await createReadyDraft(client, design.id, userId);
+    const { job } = await reserveTechnicalDesignJob(client, {
+      requestId: design.id,
+      userId,
+      repositorySha: "a".repeat(40),
+      model: config.model,
+      promptVersion: config.promptVersion,
+    });
+    const run = { runId: String(Date.now()) + "4", runAttempt: 1 };
+    await claimTechnicalDesignJob(client, job.id, run);
+    await settleImplementation(client, design.id, userId);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+      state: "open",
+      head: { sha: head, ref: `agent/design-${design.id}`, repo: { full_name: config.repository } },
+    }));
+
+    await assert.rejects(recordTechnicalDesignPublication(client, job.id, run, {
+      prNumber: 17, head: "c".repeat(40),
+    }, config), { statusCode: 403 });
+    await recordTechnicalDesignPublication(client, job.id, run, { prNumber: 17, head }, config);
+    await assert.rejects(recordTechnicalDesignPublication(client, job.id, run, {
+      prNumber: 18, head,
+    }, config), { statusCode: 409 });
+    await failTechnicalDesignJob(client, job.id, run);
+
+    const result = await getTechnicalDesignJobForDraft(client, ready.draft!.id);
+    assert.equal(result?.status, "failed");
+    assert.equal(result?.published_pr_number, 17);
+    assert.equal(result?.published_head_sha, head);
+  } finally {
+    await client.from("design_requests").delete().eq("id", design.id);
+  }
+});
 
 test("technical jobs require a ready draft and reserve only one job per draft", async () => {
   const client = localClient();
@@ -433,6 +482,8 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
         if (url.hostname !== "api.github.com")
           return originalFetch(input, init);
         githubCalls++;
+        if (url.pathname.includes("/git/ref/heads/agent/design-"))
+          return new Response(null, { status: 404 });
         if (url.pathname.includes("/commits/"))
           return new Response(JSON.stringify({ sha: "d".repeat(40) }), {
             status: 200,
@@ -468,7 +519,7 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
       );
       assert.equal(
         githubCalls,
-        2,
+        3,
         "Approval must not redispatch an existing job",
       );
       if (dispatchOutcome === "uncertain") {
@@ -486,7 +537,7 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
         );
         assert.equal(replay.status, "running");
         assert.equal(replay.jobId, job.id);
-        assert.equal(githubCalls, 2);
+        assert.equal(githubCalls, 3);
       } else {
         assert.equal(
           (
@@ -566,6 +617,8 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       const url = new URL(String(input));
       if (url.hostname !== "api.github.com") return originalFetch(input, init);
       githubCalls++;
+      if (url.pathname.includes("/git/ref/heads/agent/design-"))
+        return new Response(null, { status: 404 });
       if (url.pathname.includes("/commits/"))
         return new Response(JSON.stringify({ sha: "e".repeat(40) }), {
           status: 200,
@@ -594,7 +647,7 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
     });
     assert.equal(job!.status, "queued");
     assert.equal(job!.github_run_id, "789");
-    assert.equal(githubCalls, 2, "Resolve once and dispatch once");
+    assert.equal(githubCalls, 3, "Check the Design branch, resolve the base and dispatch once");
   } finally {
     await client.from("design_requests").delete().eq("id", request.id);
   }
@@ -684,7 +737,6 @@ for (const outcome of ["ready", "failure"] as const) {
     const json = (value: unknown) => new Response(JSON.stringify(value));
     let designSha = "a".repeat(40);
     let jobId = "";
-    let previewAvailable = false;
     const emails: Array<{ to: string[]; text: string }> = [];
     const notificationEnv = {
       GITHUB_REPOSITORY: config.repository,
@@ -720,19 +772,10 @@ for (const outcome of ["ready", "failure"] as const) {
         throw new Error(`Unexpected external request: ${url.origin}`);
       if (url.pathname.endsWith("/dispatches"))
         return json({ workflow_run_id: 789 });
-      if (url.pathname.endsWith("/jobs"))
-        return json({
-          jobs: [
-            {
-              name: outcome === "ready" ? "ready" : "plan",
-              conclusion: outcome === "ready" ? "success" : "failure",
-            },
-          ],
-        });
       if (url.pathname.endsWith("/pulls/17"))
         return json({
           state: "open",
-          head: { sha: designSha, ref: `agent/design-${design.id}` },
+          head: { sha: designSha, ref: `agent/design-${design.id}`, repo: { full_name: config.repository } },
         });
       if (
         url.pathname.endsWith("/statuses") &&
@@ -745,20 +788,8 @@ for (const outcome of ["ready", "failure"] as const) {
             target_url: "https://github.com/owner/repository/actions/runs/900",
           },
         ]);
-      if (url.pathname.endsWith("/deployments"))
-        return json(
-          previewAvailable
-            ? [{ id: 1, sha: designSha, environment: "Preview" }]
-            : [],
-        );
-      if (url.pathname.endsWith("/deployments/1/statuses"))
-        return json([
-          {
-            state: "pending",
-            environment_url: "https://gallery-preview.vercel.app",
-          },
-        ]);
-      if (url.pathname.endsWith("/actions/runs/900")) return json(completedRun);
+      if (url.pathname.includes("/git/ref/heads/agent/design-"))
+        return new Response(null, { status: 404 });
       if (url.pathname.includes("/commits/"))
         return json({ sha: "e".repeat(40) });
       throw new Error(`Unexpected GitHub request: ${url.pathname}`);
@@ -796,22 +827,11 @@ for (const outcome of ["ready", "failure"] as const) {
       assert.equal(claimed.claimed, true);
       if (outcome === "ready") {
         await settleImplementation(client, design.id, userId);
-        await finishTechnicalDesignJob(
-          client,
-          jobId,
-          worker,
-        );
         designSha = implementGallery(claimed);
-        completedRun.display_title = `Verify design PR #17 (repair 0) job ${jobId}`;
-        // No URL yet: notification waits for a deployment event, not a polling timer.
+        await recordTechnicalDesignPublication(client, jobId, worker, { prNumber: 17, head: designSha }, config);
+        await finishTechnicalDesignJob(client, jobId, worker);
+        completedRun.display_title = `Verify design PR #17 job ${jobId}`;
         await notifyDesignResult(completedRun, notificationEnv, request);
-        assert.equal(emails.length, 0);
-        previewAvailable = true;
-        await notifyPreviewStatus(
-          { context: "Vercel", sha: designSha },
-          notificationEnv,
-          request,
-        );
       } else {
         await failTechnicalDesignJob(client, jobId, worker);
         completedRun.display_title = `Technical design job ${jobId}`;
@@ -820,8 +840,7 @@ for (const outcome of ["ready", "failure"] as const) {
       assert.equal(emails.length, 1);
       assert.deepEqual(emails[0]!.to, ["admin@example.test"]);
       if (outcome === "ready") {
-        assert.match(emails[0]!.text, /https:\/\/gallery-preview.vercel.app/);
-        assert.match(emails[0]!.text, /may take a few minutes/);
+        assert.match(emails[0]!.text, /https:\/\/github.com\/owner\/repository\/pull\/17/);
       } else {
         assert.match(emails[0]!.text, /contact the developer/);
         assert.match(emails[0]!.text, new RegExp(jobId));

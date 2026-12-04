@@ -67,8 +67,7 @@ export async function executeDesignRequest(
   // returns success when a job is running
   if (existing) return implementationResponse(existing, request.draft.version);
 
-  // Resolve the latest source commit.
-  const repositorySha = await resolvePlanningCommit(config);
+  const repositorySha = await resolvePlanningCommit(config, id);
   const { created, job } = await reserveTechnicalDesignJob(supabase, {
     requestId: id,
     userId,

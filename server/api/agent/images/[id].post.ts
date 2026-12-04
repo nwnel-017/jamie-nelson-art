@@ -3,7 +3,7 @@ import type { Database } from "#types/supabase/database";
 import { requireCanvaUser } from "@server/utils/auth/requireCanvaUser";
 import { requireDesignRequestId } from "@server/utils/agent/request-id";
 import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
-import { MAX_IMAGE_BYTES } from "@server/utils/agent/handoff/validation";
+import { MAX_IMAGE_BYTES } from "@server/utils/agent/handoff/image-limits";
 import { uploadClarificationImage } from "@server/services/design-images.service";
 
 export default defineEventHandler(async (event) => {

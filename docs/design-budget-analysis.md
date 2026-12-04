@@ -1,6 +1,6 @@
 # Analysis and clarification budget (#43)
 
-- Analysis and clarification share the Design update budget with Implementation, Design verification, and repair. Unused allowance stays available to later stages.
+- Analysis and clarification share the Design update budget with Implementation and Design verification. Unused allowance stays available to later stages.
 - Set server-only `AI_DESIGN_BUDGET_TOKENS` to a positive whole number. Missing or invalid values prevent creating an allowance. Each update keeps the allowance stored when its budget row was created.
 - Paid analysis and clarification require `NUXT_AI_PROVIDER=chat-completions`, `NUXT_AI_MODEL`, `NUXT_PROVIDER_BASE_URL`, `NUXT_AI_API_KEY`, `NUXT_AI_INPUT_TOKEN_BOUND`, and `NUXT_AI_MAX_OUTPUT_TOKENS`. Unsupported settings stop before inference. The deterministic test provider needs only `NUXT_AI_PROVIDER=test` and a token allowance.
 - The existing initial submission UUID is the canonical update ID. Initial retries keep it; clarification uses the owned request ID. Budget RPCs recheck the authenticated owner. A new update has a new allowance.
