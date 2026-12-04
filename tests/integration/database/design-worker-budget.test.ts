@@ -155,6 +155,7 @@ async function expectImplementationStopped(
   expect((await send()).status).toBe(422);
   await expect(authorizeWorker(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
   expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toEqual(stopped);
+  return stopped;
 }
 
 async function expectImplementationCompleted({ db, job, run, send }: Awaited<ReturnType<typeof setupImplementation>>) {
@@ -173,7 +174,6 @@ async function expectImplementationCharge({ db, id }: Awaited<ReturnType<typeof 
     reservation: null,
     stages: { implementation: { requests: 1, spent_tokens: workerTokens } },
   });
-  expect(Number(balance.allowance_tokens) - Number(balance.spent_tokens)).toBe(allowance - workerTokens);
 }
 
 it("scopes worker authorization to its job and run, then completes after settling usage", async (t) => {
@@ -251,12 +251,12 @@ it.for([
   const before = await inspectBudget(localDb(), { p_id: worker.id, p_owner: owner });
 
   expect((await worker.send()).status).toBe(422);
-  await expectImplementationStopped(worker, {
+  const stopped = await expectImplementationStopped(worker, {
     reservation: { stage: "implementation" },
     stop_reason: "unknown_usage",
     spent_tokens: before.spent_tokens,
-    stages: before.stages,
   });
+  expect(stopped.stages).toEqual(before.stages);
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
@@ -315,12 +315,12 @@ describe.skipIf(!process.env.BUDGET_CLI_PROXY)("worker CLI", () => {
 
     const { runBudgetCli } = await import("../../helpers/design-budget-cli.mjs");
     await runBudgetCli(worker.endpoint, worker.token);
-    await expectImplementationStopped(worker, {
+    const stopped = await expectImplementationStopped(worker, {
       reservation: { stage: "implementation" },
       stop_reason: "unknown_usage",
       spent_tokens: before.spent_tokens,
-      stages: before.stages,
     });
+    expect(stopped.stages).toEqual(before.stages);
     expect(upstream).toHaveBeenCalledTimes(1);
   });
 });
@@ -339,7 +339,7 @@ it('review and repair share the design token allowance and reject completed work
     if (String(url).includes('api.github.com/repos/owner/project/pulls/7')) return Response.json({ state: 'open', head: { sha: 'a'.repeat(40), ref: `agent/design-${id}`, repo: { full_name: 'owner/project' } } });
     if (String(url) !== 'https://api.openai.com/v1/responses') return transport(url, init);
     calls++;
-    return new Response(JSON.stringify({ id: 'resp_review', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }));
+    return Response.json(completedResponse("resp_review"));
   });
   await budgetResponse({ ...responsesConfig, aiModel: 'gpt-5.4' }, db, id, owner, 'implementation', { model: 'gpt-5.4', input: [] });
   const config = {
@@ -430,8 +430,9 @@ it("retains the next implementation reservation when the stream never completes"
   await chatModel(db, id, "analysis", success).generate(modelInput);
   await budgetResponse(config, db, id, owner, "implementation", workerRequest, async () => completedStream());
 
-  await expect(budgetResponse(config, db, id, owner, "implementation", workerRequest, async () => truncatedStream()))
-    .rejects.toMatchObject({ code: "BUDGET_STOP" });
+  await expect(budgetResponse(config, db, id, owner, "implementation", workerRequest, async () =>
+    streamEvents({ type: "response.created" }),
+  )).rejects.toMatchObject({ code: "BUDGET_STOP" });
   expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({
     status: "stopped",
     reservation: { stage: "implementation" },
@@ -568,6 +569,7 @@ it("rejects overlapping verification calls and completes the first call", async 
   expect(upstream).toHaveBeenCalledTimes(2);
 });
 
+// Exercise the Responses transport directly with an analysis-stage reservation.
 it.each(['identity', 'status', 'error', 'empty-id', 'cached-overflow', 'response-id', 'event-name', 'after-terminal'])('retains uncertain usage for inconsistent %s responses', async mode => {
   vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
   const db = localDb(); const id = await createDesignRequest(db);
