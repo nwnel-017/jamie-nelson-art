@@ -5,7 +5,7 @@ import { isIP, type LookupFunction } from "node:net";
 import ipaddr from "ipaddr.js";
 import { Agent, request, type Dispatcher } from "undici";
 import sharp from "sharp";
-import { HandoffError } from "../errors";
+import { HandoffError } from "../http/errors";
 import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DIMENSION,

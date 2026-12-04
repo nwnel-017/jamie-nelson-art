@@ -1,11 +1,11 @@
-import { createFlowLog } from "@server/utils/agent/flow-log";
+import { createFlowLog } from "@server/utils/agent/http/flow-log";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireCanvaUser } from "@server/utils/auth/requireCanvaUser";
-import { requireDesignRequestId } from "@server/utils/agent/request-id";
-import { agentRequestError } from "@server/utils/agent/errors";
-import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
-import { executeDesignRequest } from "@server/services/execute-design.service";
+import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
+import { agentRequestError } from "@server/utils/agent/http/errors";
+import { readPlanningConfig } from "@server/utils/agent/github/workflow";
+import { executeDesignRequest } from "@server/services/agent/implementation/execute-design.service";
 
 export default defineEventHandler(async (event) => {
   const log = createFlowLog("approve");

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import {
   readPlanningConfig,
   type PlanningConfig,
-} from "../../../server/utils/agent/planning/github-planning";
+} from "../../../server/utils/agent/github/workflow";
 
 const config: PlanningConfig = {
   token: "test-token",

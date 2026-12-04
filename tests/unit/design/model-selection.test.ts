@@ -1,4 +1,4 @@
-import { createAiModel } from "../../../server/utils/agent/model-factory";
+import { createAiModel } from "../../../server/utils/agent/models/model-factory";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const input = { systemPrompt: "JSON", instructions: "test", changeOptions: [] };

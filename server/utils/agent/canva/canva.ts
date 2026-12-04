@@ -4,7 +4,7 @@ import {
   TokenExpiredError,
   TokenInvalidError,
 } from "@canva/app-middleware";
-import { HandoffError } from "./errors";
+import { HandoffError } from "../http/errors";
 
 export interface CanvaVerifiers {
   user: {

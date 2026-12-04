@@ -9,10 +9,10 @@ import {
   reserveBudget,
   settleBudget,
   stopBudget,
-} from "@server/services/design-budget.service";
+} from "@server/services/agent/budget/budget.service";
 import type { AiModel, ModelCall } from "./ai-model";
 import { createChatCompletionCall } from "./chat-completion-model";
-import { HandoffError } from "./errors";
+import { HandoffError } from "../http/errors";
 import { providerEndpoint } from "./provider-endpoint";
 import { createTestModel, testModelUsage } from "./test-model";
 

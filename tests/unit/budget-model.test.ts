@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { budgetResponse } from "../../server/services/design-budget.service";
-import { createAiModel } from "../../server/utils/agent/model-factory";
+import { budgetResponse } from "../../server/services/agent/budget/budget.service";
+import { createAiModel } from "../../server/utils/agent/models/model-factory";
 
 it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting the provider", async (mode) => {
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");

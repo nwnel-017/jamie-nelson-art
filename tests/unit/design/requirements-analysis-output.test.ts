@@ -1,5 +1,5 @@
-import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 

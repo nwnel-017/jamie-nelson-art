@@ -1,20 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { inspectBudget, reserveBudget, settleBudget } from "../../../server/services/design-budget.service";
+import { inspectBudget, reserveBudget, settleBudget } from "../../../server/services/agent/budget/budget.service";
 import {
   getRequestWithDraft,
   reserveAnalysis,
   finishAnalysis,
-} from "../../../server/services/design-drafts.service";
-import { createTestModel } from "../../../server/utils/agent/test-model";
-import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
-import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
+} from "../../../server/services/agent/requirements/design-drafts.service";
+import { createTestModel } from "../../../server/utils/agent/models/test-model";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
+import { initialDraftAnalysis } from "../../../server/utils/agent/requirements/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 import { serverSupabaseServiceRole } from "#supabase/server";
-import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
+import { getCanvaVerifiers } from "../../../server/utils/agent/canva/canva";
 
 import {
   chatConfig,

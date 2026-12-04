@@ -1,5 +1,5 @@
 import type { AiModelInput } from "./ai-model";
-import type { VerificationResult } from "./design-request";
+import type { VerificationResult } from "../design-request";
 
 const response: VerificationResult = {
   response: "Hello! I’ll help you with this request. First, a few questions will help me complete it.",

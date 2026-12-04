@@ -2,8 +2,8 @@ import { expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../types/supabase/database";
-import { createAiModel } from "../../server/utils/agent/model-factory";
-import type { ModelCall } from "../../server/utils/agent/ai-model";
+import { createAiModel } from "../../server/utils/agent/models/model-factory";
+import type { ModelCall } from "../../server/utils/agent/models/ai-model";
 
 export const owner = "budget-owner";
 export const responsesConfig = {

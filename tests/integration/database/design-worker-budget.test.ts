@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi, type TestContext } from "vitest";
 import { randomUUID } from "node:crypto";
-import { budgetResponse, inspectBudget } from "../../../server/services/design-budget.service";
+import { budgetResponse, inspectBudget } from "../../../server/services/agent/budget/budget.service";
 import {
   getRequestWithDraft,
   reserveAnalysis,
   finishAnalysis,
-} from "../../../server/services/design-drafts.service";
+} from "../../../server/services/agent/requirements/design-drafts.service";
 import {
   authorizeVerification, authorizeWorker, verificationBudget, workerBudget,
-} from "../../../server/services/design-worker-budget.service";
+} from "../../../server/services/agent/budget/worker-budget.service";
 import {
   claimTechnicalDesignJob, finishTechnicalDesignJob, reserveTechnicalDesignJob,
-} from "../../../server/services/technical-design-jobs.service";
+} from "../../../server/services/agent/implementation/technical-design-jobs.service";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";

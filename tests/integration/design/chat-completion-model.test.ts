@@ -1,4 +1,4 @@
-import { createChatCompletionCall } from "../../../server/utils/agent/chat-completion-model";
+import { createChatCompletionCall } from "../../../server/utils/agent/models/chat-completion-model";
 import { VERIFICATION_SYSTEM_PROMPT } from "../../../server/utils/agent/prompts/verification";
 import { test } from "vitest";
 import assert from "node:assert/strict";

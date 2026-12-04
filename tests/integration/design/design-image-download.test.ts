@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import { MockAgent } from "undici";
 import { beforeAll, test } from "vitest";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import {
   createPublicLookup,
   downloadImage,

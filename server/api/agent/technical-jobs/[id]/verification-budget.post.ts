@@ -2,12 +2,12 @@ import { z } from "zod";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
-import { requireDesignRequestId } from "@server/utils/agent/request-id";
-import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
-import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
-import { readAgentBody } from "@server/utils/agent/read-body";
-import { checkBudgetForDispatch, budgetStop, allowance, positiveTokenCount } from "@server/services/design-budget.service";
-import { authorizeVerification, verificationBudget } from "@server/services/design-worker-budget.service";
+import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
+import { readPlanningConfig } from "@server/utils/agent/github/workflow";
+import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
+import { readAgentBody } from "@server/utils/agent/http/read-body";
+import { checkBudgetForDispatch, budgetStop, allowance, positiveTokenCount } from "@server/services/agent/budget/budget.service";
+import { authorizeVerification, verificationBudget } from "@server/services/agent/budget/worker-budget.service";
 
 const schema = z.object({
   action: z.enum(["authorize", "complete", "dispatch"]), stage: z.enum(["verification", "repair"]),
