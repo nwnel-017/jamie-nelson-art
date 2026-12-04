@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../../types/supabase/database";
 import type { AiModel } from "../../../server/utils/agent/ai-model";
 import type { DesignRequest } from "../../../server/utils/agent/design-request";
-import { createTestModel } from "../../../server/utils/agent/test-model";
+import { testModel } from "../../../server/utils/agent/test-model";
 import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
 import { clarifyDesignRequest } from "../../../server/services/clarify-requirements.service";
 import {
@@ -63,12 +63,11 @@ async function drafts(t: TestContext) {
   );
   const owner = `draft-integration-${randomUUID()}`;
   const ids: string[] = [];
-  const model = createTestModel();
   let calls = 0;
   const counted: AiModel = {
     generate: async (input) => {
       calls++;
-      return model.generate(input);
+      return testModel(input);
     },
   };
   const initial = async () => {

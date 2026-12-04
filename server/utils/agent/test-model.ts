@@ -1,4 +1,4 @@
-import { AiModelAdapter, type AiModel, type RecordModelUsage } from "./ai-model";
+import type { AiModelInput } from "./ai-model";
 import type { VerificationResult } from "./design-request";
 
 const response: VerificationResult = {
@@ -32,47 +32,46 @@ const response: VerificationResult = {
 
 export const testModelUsage = { input_tokens: 5000, output_tokens: 100, cached_tokens: 0 } as const;
 
-/** Deterministic adapter for testing the full flow without an external model. */
-export function createTestModel(recordUsage?: RecordModelUsage): AiModel {
-  return new AiModelAdapter(async (input) => {
-    await recordUsage?.(testModelUsage);
-    if (!input.draft) return JSON.stringify(response);
-    const answers = input.answers ?? [];
-    const vague =
-      answers.length === 0 ||
-      answers.some(
-        ({ answer }) =>
-          answer.trim().length < 4 ||
-          /^(whatever|maybe|not sure|i don.t know|some pages)$/i.test(
-            answer.trim(),
-          ),
-      );
-    return JSON.stringify({
-      response: vague
-        ? "Thanks for your answers. One detail still needs clarification before I can finalize the plan."
-        : "Thanks, I have enough detail now. Please review the plan.",
-      requirements: input.draft.requirements,
-      ambiguities: vague ? ["The exact target page is still unclear."] : [],
-      clarifying_questions: vague
-        ? ["What is the exact page name or URL that should be changed?"]
-        : [],
-      ready: !vague,
-      plan: {
-        steps: [
-          {
-            id: input.draft.plan.steps[0]?.id ?? "step-1",
-            action: "Apply the requested design changes.",
-            target: vague
-              ? null
-              : (input.draft.plan.steps[0]?.target ??
-                answers[0]!.answer.trim()),
-            details: [...input.draft.answers, ...answers]
-              .map(({ question, answer }) => `${question} ${answer}`)
-              .join("\n")
-              .slice(0, 4000),
-          },
-        ],
-      },
-    });
+/** Deterministic model for testing the full flow without an external provider. */
+export async function testModel(input: AiModelInput) {
+  const usage = testModelUsage;
+  if (!input.draft) return { usage, text: JSON.stringify(response) };
+  const answers = input.answers ?? [];
+  const vague =
+    answers.length === 0 ||
+    answers.some(
+      ({ answer }) =>
+        answer.trim().length < 4 ||
+        /^(whatever|maybe|not sure|i don.t know|some pages)$/i.test(
+          answer.trim(),
+        ),
+    );
+  const text = JSON.stringify({
+    response: vague
+      ? "Thanks for your answers. One detail still needs clarification before I can finalize the plan."
+      : "Thanks, I have enough detail now. Please review the plan.",
+    requirements: input.draft.requirements,
+    ambiguities: vague ? ["The exact target page is still unclear."] : [],
+    clarifying_questions: vague
+      ? ["What is the exact page name or URL that should be changed?"]
+      : [],
+    ready: !vague,
+    plan: {
+      steps: [
+        {
+          id: input.draft.plan.steps[0]?.id ?? "step-1",
+          action: "Apply the requested design changes.",
+          target: vague
+            ? null
+            : (input.draft.plan.steps[0]?.target ??
+              answers[0]!.answer.trim()),
+          details: [...input.draft.answers, ...answers]
+            .map(({ question, answer }) => `${question} ${answer}`)
+            .join("\n")
+            .slice(0, 4000),
+        },
+      ],
+    },
   });
+  return { usage, text };
 }

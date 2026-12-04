@@ -9,13 +9,6 @@ const db = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY ?? 'fake', { 
   headers.delete('authorization');
   return fetch(String(target).replace('/rest/v1/', '/'), { ...init, headers });
 } } });
-const transport = fetch;
-globalThis.fetch = async (target, init) => {
-  if (String(target) !== "https://api.openai.com/v1/chat/completions") return transport(target, init);
-  process.send?.('reserved');
-  if (mode === 'forwarded') await transport(upstream, { method: 'POST' });
-  return new Promise<Response>(() => {});
-};
 await createAiModel({
   aiProvider: 'chat-completions',
   aiModel: 'gpt-4.1-2025-04-14',
@@ -23,6 +16,10 @@ await createAiModel({
   aiApiKey: 'fake',
   aiInputTokenBound: 1047576,
   aiMaxOutputTokens: 8192,
-}, db, id, 'budget-owner', 'analysis').generate({
+}, db, id, 'budget-owner', 'analysis', async () => {
+  process.send?.('reserved');
+  if (mode === 'forwarded') await fetch(upstream, { method: 'POST' });
+  return new Promise(() => {});
+}).generate({
   systemPrompt: 'Return JSON', instructions: 'Update gallery', changeOptions: [],
 });

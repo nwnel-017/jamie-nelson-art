@@ -22,15 +22,6 @@ export interface AiModel {
   generate(input: AiModelInput): Promise<AiModelResult>;
 }
 
-export class AiModelAdapter implements AiModel {
-  constructor(
-    private readonly generateText: (input: AiModelInput) => Promise<string>,
-  ) {}
-
-  async generate(input: AiModelInput): Promise<AiModelResult> {
-    return { text: await this.generateText(input) };
-  }
-}
-
 export type ModelUsage = { input_tokens: number; output_tokens: number; cached_tokens: number };
-export type RecordModelUsage = (usage: ModelUsage) => Promise<void>;
+/** One provider call. Throws when usage is unknown; `text` is missing when the output is unusable. */
+export type ModelCall = (input: AiModelInput, requestId: string) => Promise<{ usage: ModelUsage; text?: string }>;
