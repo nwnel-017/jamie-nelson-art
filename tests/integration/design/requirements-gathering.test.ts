@@ -168,7 +168,7 @@ function gatherInput() {
 
 test("gathering uploads and reserves before analysis, saves a draft, and replays without another model call", async () => {
   const { VERIFICATION_SYSTEM_PROMPT } =
-    await import("../../../server/utils/agent/agents/prompts/verification");
+    await import("../../../server/utils/agent/prompts/verification");
   const { client, calls } = gatherDatabase();
   const handoff = gatherInput();
   const model = {

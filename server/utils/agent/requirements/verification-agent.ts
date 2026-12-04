@@ -4,7 +4,7 @@ import {
   type VerificationResult,
 } from "../design-request";
 import { HandoffError } from "../http/errors";
-import { VERIFICATION_SYSTEM_PROMPT } from "./prompts/verification";
+import { VERIFICATION_SYSTEM_PROMPT } from "../prompts/verification";
 
 export type VerificationInput = Omit<AiModelInput, "systemPrompt">;
 

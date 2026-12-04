@@ -1,4 +1,4 @@
-import { getClarificationImage } from "../design-images.service";
+import { getClarificationImage } from "./design-images.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import type { AiModel } from "@server/utils/agent/models/ai-model";
@@ -6,13 +6,13 @@ import {
   latestImageAnswers,
   type DesignRequest,
 } from "@server/utils/agent/design-request";
-import { ClarificationAgent } from "@server/utils/agent/agents/clarification-agent";
+import { ClarificationAgent } from "@server/utils/agent/requirements/clarification-agent";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   parseClarificationSubmission,
   validateClarificationAnswers,
 } from "@server/utils/agent/handoff/submission-validation";
-import { submissionHash } from "@server/utils/agent/http/submission-hash";
+import { submissionHash } from "@server/utils/agent/handoff/submission-hash";
 import { getDesignRequest } from "@server/services/agent/design-requests.service";
 import {
   getDesignDraft,

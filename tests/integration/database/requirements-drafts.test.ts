@@ -6,16 +6,16 @@ import type { Database } from "../../../types/supabase/database";
 import type { AiModel } from "../../../server/utils/agent/models/ai-model";
 import type { DesignRequest } from "../../../server/utils/agent/design-request";
 import { createTestModel } from "../../../server/utils/agent/models/test-model";
-import { initialDraftAnalysis } from "../../../server/utils/agent/agents/draft-analysis";
+import { initialDraftAnalysis } from "../../../server/utils/agent/requirements/draft-analysis";
 import { clarifyDesignRequest } from "../../../server/services/agent/requirements/clarify-requirements.service";
 import {
   reserveAnalysis,
   finishAnalysis,
   getRequestWithDraft,
 } from "../../../server/services/agent/requirements/design-drafts.service";
-import { VerificationAgent } from "../../../server/utils/agent/agents/verification-agent";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
-import { submissionHash } from "../../../server/utils/agent/http/submission-hash";
+import { submissionHash } from "../../../server/utils/agent/handoff/submission-hash";
 import {
   uploadDesignImage,
   deleteDesignImage,

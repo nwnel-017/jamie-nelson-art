@@ -10,8 +10,8 @@ import {
   finishAnalysis,
 } from "../../../server/services/agent/requirements/design-drafts.service";
 import { createTestModel } from "../../../server/utils/agent/models/test-model";
-import { VerificationAgent } from "../../../server/utils/agent/agents/verification-agent";
-import { initialDraftAnalysis } from "../../../server/utils/agent/agents/draft-analysis";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
+import { initialDraftAnalysis } from "../../../server/utils/agent/requirements/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";

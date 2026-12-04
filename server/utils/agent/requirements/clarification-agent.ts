@@ -5,7 +5,7 @@ import {
   type DraftAnalysis,
 } from "../design-request";
 import { HandoffError } from "../http/errors";
-import { CLARIFICATION_SYSTEM_PROMPT } from "./prompts/clarification";
+import { CLARIFICATION_SYSTEM_PROMPT } from "../prompts/clarification";
 
 export class ClarificationAgent {
   constructor(private readonly model: AiModel) {}

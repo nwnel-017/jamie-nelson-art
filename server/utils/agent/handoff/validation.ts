@@ -1,4 +1,3 @@
-// TO DO --> agent/ has too many files. Lets group these by subfolders
 import { z } from "zod";
 import { HandoffError } from "../http/errors";
 

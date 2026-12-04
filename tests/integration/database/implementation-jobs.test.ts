@@ -625,7 +625,7 @@ function implementGallery(context: Awaited<ReturnType<typeof claimTechnicalDesig
           RUNNER_TEMP: directory,
           GITHUB_WORKSPACE: directory,
           TECHNICAL_EXECUTION_PROMPT_FILE: resolve(
-            "server/utils/agent/agents/prompts/execute-technical-instructions.ts",
+            "server/utils/agent/prompts/execute-technical-instructions.ts",
           ),
         },
       },

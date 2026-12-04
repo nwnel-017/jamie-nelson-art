@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { HandoffError } from "../http/errors";
-import { PLANNING_WORKFLOW, type PlanningConfig } from "./github-planning";
+import { PLANNING_WORKFLOW, type PlanningConfig } from "./workflow";
 
 export function verifyPlanningWebhook(
   raw: Buffer,

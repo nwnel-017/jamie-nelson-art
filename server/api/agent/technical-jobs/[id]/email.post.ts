@@ -2,7 +2,7 @@ import { z } from "zod";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
-import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
+import { readPlanningConfig } from "@server/utils/agent/github/workflow";
 import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
 import { readAgentBody } from "@server/utils/agent/http/read-body";
 import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";

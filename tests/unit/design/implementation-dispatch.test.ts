@@ -5,7 +5,7 @@ import {
   dispatchPlanningWorkflow,
   resolvePlanningCommit,
   type PlanningConfig,
-} from "../../../server/utils/agent/planning/github-planning";
+} from "../../../server/utils/agent/github/workflow";
 
 const config: PlanningConfig = {
   token: "test-token",

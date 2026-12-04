@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import type { GatherSubmission } from "@server/utils/agent/handoff/submission-validation";
 import type { AiModel } from "@server/utils/agent/models/ai-model";
-import { VerificationAgent } from "@server/utils/agent/agents/verification-agent";
+import { VerificationAgent } from "@server/utils/agent/requirements/verification-agent";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   reserveAnalysis,
@@ -12,8 +12,8 @@ import {
   ANALYSIS_LIMIT,
 } from "@server/services/agent/requirements/design-drafts.service";
 
-import { submissionHash } from "@server/utils/agent/http/submission-hash";
-import { initialDraftAnalysis } from "@server/utils/agent/agents/draft-analysis";
+import { submissionHash } from "@server/utils/agent/handoff/submission-hash";
+import { initialDraftAnalysis } from "@server/utils/agent/requirements/draft-analysis";
 import { ensureDesignRequest } from "@server/services/agent/design-requests.service";
 
 export async function gatherRequirements(

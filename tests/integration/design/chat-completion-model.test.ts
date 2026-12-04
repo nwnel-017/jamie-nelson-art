@@ -1,6 +1,6 @@
 import { createChatCompletionModel } from "../../../server/utils/agent/models/chat-completion-model";
-import { VerificationAgent } from "../../../server/utils/agent/agents/verification-agent";
-import { VERIFICATION_SYSTEM_PROMPT } from "../../../server/utils/agent/agents/prompts/verification";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
+import { VERIFICATION_SYSTEM_PROMPT } from "../../../server/utils/agent/prompts/verification";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { test } from "vitest";
 import assert from "node:assert/strict";

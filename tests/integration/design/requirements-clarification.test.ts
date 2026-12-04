@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../../types/supabase/database";
 import { clarifyDesignRequest } from "../../../server/services/agent/requirements/clarify-requirements.service";
-import { CLARIFICATION_SYSTEM_PROMPT } from "../../../server/utils/agent/agents/prompts/clarification";
+import { CLARIFICATION_SYSTEM_PROMPT } from "../../../server/utils/agent/prompts/clarification";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
 
 const id = "12345678-1234-4234-8234-123456789abc";

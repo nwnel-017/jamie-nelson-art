@@ -4,7 +4,7 @@ import { requireCanvaUser } from "@server/utils/auth/requireCanvaUser";
 import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
 import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
 import { MAX_IMAGE_BYTES } from "@server/utils/agent/handoff/validation";
-import { uploadClarificationImage } from "@server/services/agent/design-images.service";
+import { uploadClarificationImage } from "@server/services/agent/requirements/design-images.service";
 
 export default defineEventHandler(async (event) => {
   setHeader(event, "cache-control", "no-store");

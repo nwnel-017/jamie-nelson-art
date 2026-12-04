@@ -7,7 +7,7 @@ const context = await loadContext(directory, process.env.DESIGN_ID);
 await verifyImage(directory);
 const { TECHNICAL_EXECUTION_PROMPT: prompt } = await import(
   new URL(
-    "../server/utils/agent/agents/prompts/execute-technical-instructions.ts",
+    "../server/utils/agent/prompts/execute-technical-instructions.ts",
     import.meta.url,
   )
 );

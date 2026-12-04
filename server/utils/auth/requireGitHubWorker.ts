@@ -5,7 +5,7 @@ import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   PLANNING_WORKFLOW,
   type PlanningConfig,
-} from "@server/utils/agent/planning/github-planning";
+} from "@server/utils/agent/github/workflow";
 
 const githubKeys = createRemoteJWKSet(
   new URL("https://token.actions.githubusercontent.com/.well-known/jwks"),

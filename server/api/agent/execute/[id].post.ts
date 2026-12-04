@@ -4,7 +4,7 @@ import type { Database } from "#types/supabase/database";
 import { requireCanvaUser } from "@server/utils/auth/requireCanvaUser";
 import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
 import { agentRequestError } from "@server/utils/agent/http/errors";
-import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
+import { readPlanningConfig } from "@server/utils/agent/github/workflow";
 import { executeDesignRequest } from "@server/services/agent/implementation/execute-design.service";
 
 export default defineEventHandler(async (event) => {
