@@ -1,27 +1,31 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
-import type { Database } from "../../../types/supabase/database";
-import { budgetResponse, inspectBudget, reserveBudget, settleBudget } from "../../../server/services/design-budget.service";
-import { createAiModel } from "../../../server/utils/agent/model-factory";
+import { inspectBudget, reserveBudget, settleBudget } from "../../../server/services/design-budget.service";
 import {
   getRequestWithDraft,
   reserveAnalysis,
   finishAnalysis,
 } from "../../../server/services/design-drafts.service";
 import { testModel } from "../../../server/utils/agent/test-model";
-import type { ModelCall } from "../../../server/utils/agent/ai-model";
 import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
 import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
-import verificationBudgetEndpoint from "../../../server/api/agent/technical-jobs/[id]/verification-budget.post";
-import verificationResponses from "../../../server/api/agent/technical-jobs/[id]/verification-responses.post";
-import responses from "../../../server/api/agent/technical-jobs/[id]/responses.post";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
+
+import {
+  chatConfig,
+  chatModel,
+  createDesignRequest,
+  localDb,
+  modelInput,
+  owner,
+  success,
+  usage,
+} from "../../helpers/design-budget";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));
 afterEach(() => {
@@ -29,78 +33,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-const owner = "budget-owner";
-const responsesConfig = {
-  aiProvider: "responses",
-  planningInputTokenBound: 1050000,
-  aiMaxOutputTokens: 8192,
-  aiModel: "gpt-4.1-2025-04-14",
-  aiApiKey: "fake",
-  providerBaseUrl: "https://api.openai.com/v1",
-};
-const chatConfig = { ...responsesConfig, aiProvider: "chat-completions", aiInputTokenBound: 1047576 };
+const chatReservation = chatConfig.aiInputTokenBound + chatConfig.aiMaxOutputTokens;
+const chatTokens = usage.input_tokens + usage.output_tokens;
 
-const usage = { input_tokens: 1000, output_tokens: 100, cached_tokens: 500 };
-const success: ModelCall = async () => ({ usage, text: "{}" });
-function chatModel(
-  db: ReturnType<typeof localDb>,
-  id: string,
-  stage: "analysis" | "clarification",
-  call: ModelCall,
-) {
-  return createAiModel(chatConfig, db, id, owner, stage, call);
-}
-const modelInput = {
-  systemPrompt: "Return JSON",
-  instructions: "Update gallery",
-  changeOptions: [],
-};
-function localDb() {
-  const url = process.env.BUDGET_POSTGREST_URL ?? process.env.SUPABASE_URL!;
-  expect(["127.0.0.1", "localhost"]).toContain(new URL(url).hostname);
-  const transport = fetch;
-  return createClient<Database>(
-    url,
-    process.env.SUPABASE_SERVICE_ROLE_KEY ?? "fake",
-    {
-      auth: { persistSession: false, autoRefreshToken: false },
-      global: {
-        fetch: (url, init) => {
-          if (!process.env.BUDGET_POSTGREST_URL) return transport(url, init);
-          // Standalone PostgREST uses root routes without Supabase gateway auth.
-          const headers = new Headers(init?.headers);
-          headers.delete("authorization");
-          return transport(String(url).replace("/rest/v1/", "/"), {
-            ...init,
-            headers,
-          });
-        },
-      },
-    },
-  );
-}
-async function createDesignRequest(db: ReturnType<typeof localDb>) {
-  const id = randomUUID();
-  const { error } = await db
-    .from("design_requests")
-    .insert({
-      id,
-      canva_user_id: owner,
-      instructions: "Update gallery",
-      design_image: "https://example.com/image.png",
-      requirements: [],
-      ambiguities: [],
-      clarifying_questions: [],
-    });
-  expect(error).toBeNull();
-  return id;
-}
 function chatResponse(text: string) {
   return Response.json({
     id: "chatcmpl_fake",
-    model: responsesConfig.aiModel,
+    model: chatConfig.aiModel,
     service_tier: "default",
-    usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100, prompt_tokens_details: { cached_tokens: 500 } },
+    usage: { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: chatTokens, prompt_tokens_details: { cached_tokens: usage.cached_tokens } },
     choices: [{ finish_reason: "stop", message: { content: text } }],
   });
 }
@@ -155,7 +96,7 @@ it("keeps a reservation scoped to its design update, owner and inference call", 
     })).toMatchObject({ state: "stale" });
     expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({
       spent_tokens: 0,
-      reservation: { stage: "analysis", amount_tokens: 1100 },
+      reservation: { stage: "analysis", amount_tokens: args.p_input_bound + args.p_max_output_tokens },
     });
   } finally {
     await db.from("design_requests").delete().in("id", [id, otherRequestId]);
@@ -165,7 +106,7 @@ it("keeps a reservation scoped to its design update, owner and inference call", 
 it.each(["success", "stop"])(
   "authenticated clarification %s keeps the same analysis budget and draft history",
   async (outcome) => {
-    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", outcome === "stop" ? "1055768" : "2000000");
+    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", outcome === "stop" ? String(chatReservation) : "2000000");
     const db = localDb();
     const id = await createDesignRequest(db);
     const submissionId = randomUUID();
@@ -259,11 +200,11 @@ it.each(["success", "stop"])(
         expect(
           await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
         ).toMatchObject({
-          spent_tokens: 2200,
+          spent_tokens: chatTokens * 2,
           reservation: null,
           stages: {
-            analysis: { spent_tokens: 1100 },
-            clarification: { spent_tokens: 1100 },
+            analysis: { spent_tokens: chatTokens },
+            clarification: { spent_tokens: chatTokens },
           },
         });
       }
@@ -276,19 +217,19 @@ it.each(["success", "stop"])(
 );
 
 it("settles exact exhaustion and authoritative incomplete output without another inference", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "1055768");
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(chatReservation));
   const db = localDb();
   const id = await createDesignRequest(db);
   try {
     // Incomplete output: usage is known but there is no text.
     await expect(
       chatModel(db, id, "analysis", async () => ({
-        usage: { input_tokens: 1047576, output_tokens: 8192, cached_tokens: 0 },
+        usage: { input_tokens: chatConfig.aiInputTokenBound, output_tokens: chatConfig.aiMaxOutputTokens, cached_tokens: 0 },
       })).generate(modelInput),
     ).rejects.toMatchObject({ statusCode: 502 });
     expect(
       await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
-    ).toMatchObject({ spent_tokens: 1055768, reservation: null });
+    ).toMatchObject({ spent_tokens: chatReservation, reservation: null });
     const neverCalled = vi.fn();
     await expect(
       chatModel(localDb(), id, "clarification", neverCalled).generate(modelInput),
@@ -311,7 +252,7 @@ it.each([
   ],
   [
     "out-of-bound usage",
-    async () => ({ usage: { input_tokens: 1047577, output_tokens: 1, cached_tokens: 0 }, text: "{}" }),
+    async () => ({ usage: { input_tokens: chatConfig.aiInputTokenBound + 1, output_tokens: 1, cached_tokens: 0 }, text: "{}" }),
   ],
 ] as const)(
   "retains the full hold after %s and never retries inference",
@@ -330,7 +271,7 @@ it.each([
       ).toMatchObject({
         status: "stopped",
         spent_tokens: 0,
-        reservation: { amount_tokens: 1055768 },
+        reservation: { amount_tokens: chatReservation },
       });
       await expect(
         chatModel(db, id, "clarification", modelCall).generate(modelInput),
@@ -367,282 +308,6 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
   },
 );
 
-it.each(["short", "long"])("Implementation %s context settles on the original analysis balance", async (context) => {
-  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
-  const db = localDb();
-  const id = await createDesignRequest(db);
-  try {
-    await chatModel(db, id, "analysis", success).generate(modelInput);
-    await implementationJob(db, id);
-    const inference: typeof fetch = async (_url, init) => {
-      const body = JSON.parse(String(init?.body));
-      expect(body.model).toBe("gpt-5.4");
-      expect(body.max_output_tokens).toBe(8192);
-      expect(body.service_tier).toBe("default");
-      return new Response('data: ' + JSON.stringify({ type: "response.completed", response: {
-        id: "resp_worker", model: "gpt-5.4", service_tier: "default", status: "completed",
-        usage: context === "short" ? { input_tokens: 1000, output_tokens: 100, total_tokens: 1100, input_tokens_details: { cached_tokens: 500 } } : { input_tokens: 300000, output_tokens: 100, total_tokens: 300100, input_tokens_details: { cached_tokens: 100000 } },
-      } }) + '\n\n', { headers: { "content-type": "text/event-stream" } });
-    };
-    await budgetResponse({ ...responsesConfig, aiModel: "gpt-5.4" }, db, id, owner, "implementation", {
-      model: "gpt-5.4", input: [], stream: true, tools: [{ type: "function", name: "shell", parameters: {} }],
-    }, inference);
-    expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({
-      spent_tokens: context === "short" ? 2200 : 301200, reservation: null, stages: { implementation: { spent_tokens: context === "short" ? 1100 : 300100 } },
-    });
-    if (context === "long") return;
-    await expect(budgetResponse({ ...responsesConfig, aiModel: "gpt-5.4" }, db, id, owner, "implementation", {
-      model: "gpt-5.4", input: [], stream: true,
-    }, async () => new Response('data: {"type":"response.created"}\n\n'))).rejects.toMatchObject({ code: "BUDGET_STOP" });
-    expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({
-      status: "stopped", reservation: { stage: "implementation" },
-    });
-  } finally { await db.from("design_requests").delete().eq("id", id); }
-});
-
-it.each(process.env.BUDGET_CLI_PROXY ? ["http", "exhausted", "cli", "compact", "missing", "failed", "truncated", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "exhausted", "missing", "failed", "truncated", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
-  const { authorizeWorker, workerBudget } = await import("../../../server/services/design-worker-budget.service");
-  const { finishTechnicalDesignJob } = await import("../../../server/services/technical-design-jobs.service");
-  const tokenAllowance = mode === "exhausted" ? responsesConfig.planningInputTokenBound + 30 : 2000000;
-  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(tokenAllowance));
-  vi.stubEnv("AI_DESIGN_WORKER_SECRET", "test-only-worker-secret-at-least-32-bytes");
-  const db = localDb();
-  const id = await createDesignRequest(db);
-  const run = { runId: "44", runAttempt: 1 };
-  let server: ReturnType<typeof createServer> | undefined;
-  try {
-    const job = await implementationJob(db, id, run);
-    const token = (await authorizeWorker(db, job!.id, run)).token;
-    await expect(authorizeWorker(db, job!.id, { ...run, runId: "45" })).rejects.toMatchObject({ statusCode: 403 });
-    vi.mocked(serverSupabaseServiceRole).mockReturnValue(db);
-    vi.stubGlobal("setHeader", () => {});
-    vi.stubGlobal("useRuntimeConfig", () => responsesConfig);
-    const transport = fetch;
-    let calls = 0;
-    const kinds: string[] = [];
-    let release!: () => void;
-    let entered!: () => void;
-    const active = new Promise<void>(resolve => { entered = resolve; });
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    vi.stubGlobal("fetch", async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(url) !== "https://api.openai.com/v1/responses") return transport(url, init);
-      calls++;
-      if (mode === "overlap") { entered(); await gate; }
-      const payload = JSON.parse(String(init?.body));
-      if (mode === "failed") return new Response("Controlled failure", { status: 503 });
-      if (mode === "drop" || mode === "truncated") return new Response('data: {"type":"response.created","response":{"id":"resp_worker"}}\n\n');
-      const event = (type: string, data: object) => 'data: ' + JSON.stringify({ type, ...data }) + '\n\n';
-      const prefix = mode === "http" || mode === "missing" ? "" : event("response.created", { response: { id: `resp_${calls}` } }) + event("response.output_item.done", { item: calls === 1 ? {
-        type: "function_call", call_id: "call_1", name: "get_goal", arguments: "{}",
-      } : { type: "message", role: "assistant", id: `msg_${calls}`, content: [{ type: "output_text", text: "Complete" }] } });
-      if (payload.client_metadata?.["x-codex-turn-metadata"]) kinds.push(JSON.parse(payload.client_metadata["x-codex-turn-metadata"]).request_kind);
-      return new Response(prefix + 'data: ' + JSON.stringify({ type: "response.completed", response: {
-        id: `resp_${calls}`, model: "gpt-5.4", service_tier: "default", status: "completed",
-        ...(mode === "missing" ? {} : { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }),
-      } }) + '\n\n');
-    });
-    const app = createApp();
-    app.use(createRouter().post("/jobs/:id/responses", responses));
-    server = createServer(toNodeListener(app)); server.listen(0, "127.0.0.1"); await once(server, "listening");
-    const address = server.address() as { port: number };
-    const send = (jobId = job!.id, body = { model: "gpt-5.4", input: [], stream: true }) => transport(`http://127.0.0.1:${address.port}/jobs/${jobId}/responses`, {
-      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(mode === "state" ? { ...body, input: [{ type: "item_reference", id: "unresolved" }] } : mode === "hosted-tool" ? { ...body, tools: [{ type: "web_search" }, { type: "image_generation" }, { type: "mcp", server_url: "https://controlled.invalid" }] } : mode === "forged-update" ? { ...body, update_id: randomUUID(), stage: "analysis" } : mode === "alternate-provider" ? { ...body, model: "foreign-model", base_url: "https://controlled.invalid" } : body),
-    });
-    expect((await send(randomUUID())).status).toBe(401);
-    const before = await inspectBudget(localDb(), { p_id: id, p_owner: owner });
-    if (mode === "overlap") {
-      const pending = send();
-      await active;
-      try {
-        expect((await send()).status).toBe(409);
-        await expect(authorizeWorker(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
-        expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({ status: "running", reservation: { stage: "implementation" } });
-      } finally { release(); }
-      expect((await pending).status).toBe(200);
-    } else if (["cli", "compact", "drop"].includes(mode)) {
-      const { runBudgetCli } = await import("../../helpers/design-budget-cli.mjs");
-      const result = await runBudgetCli(`http://127.0.0.1:${address.port}/jobs/${job.id}/responses`, token, mode === "compact");
-      if (mode !== "drop") expect(result.code, result.stderr).toBe(0);
-    } else expect((await send()).status).toBe(["missing", "failed", "truncated", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 422 : 200);
-    if (mode === "http" || mode === "exhausted") {
-      const balance = await inspectBudget(db, { p_id: id, p_owner: owner });
-      expect(balance).toMatchObject({
-        status: "running",
-        allowance_tokens: tokenAllowance,
-        spent_tokens: 15,
-        reservation: null,
-        stages: { implementation: { requests: 1, spent_tokens: 15 } },
-      });
-      expect(Number(balance.allowance_tokens) - Number(balance.spent_tokens)).toBe(
-        mode === "http" ? 1999985 : responsesConfig.planningInputTokenBound + 15,
-      );
-    }
-    if (mode === "exhausted") {
-      const rejection = await send();
-      expect(rejection.status).toBe(422);
-      expect(await rejection.json()).toMatchObject({ data: { code: "BUDGET_STOP" } });
-    }
-    if (["exhausted", "missing", "failed", "truncated", "drop", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode)) {
-      const attempted = await db.rpc("finish_technical_design_job", { p_job_id: job.id, p_run_id: run.runId, p_run_attempt: 1 });
-      expect(attempted.data).toBe(false);
-      await expect(finishTechnicalDesignJob(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
-      expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({ status: "stopped", reservation: ["exhausted", "state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? null : { stage: "implementation" } });
-      const stopped = await inspectBudget(localDb(), { p_id: id, p_owner: owner });
-      if (mode === "exhausted") {
-        expect(stopped).toMatchObject({ stop_reason: "insufficient_tokens", spent_tokens: 15 });
-      }
-      if (["missing", "failed", "truncated", "drop"].includes(mode)) {
-        expect(stopped).toMatchObject({ stop_reason: "unknown_usage", spent_tokens: before.spent_tokens });
-        expect(stopped.stages).toEqual(before.stages);
-      }
-      expect((await send()).status).toBe(422);
-      await expect(authorizeWorker(db, job.id, run)).rejects.toMatchObject({ code: "BUDGET_STOP" });
-      expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toEqual(stopped);
-      expect(calls).toBe(["state", "hosted-tool", "forged-update", "alternate-provider"].includes(mode) ? 0 : 1);
-    } else {
-      expect(calls).toBeGreaterThanOrEqual(["http", "overlap"].includes(mode) ? 1 : 2);
-      if (mode === "compact") expect(kinds).toContain("compaction");
-      await workerBudget(db, job.id, run, true);
-      await finishTechnicalDesignJob(db, job.id, run);
-      await finishTechnicalDesignJob(db, job.id, run);
-      expect((await send()).status).toBe(403);
-    }
-  } finally {
-    server?.closeAllConnections();
-    if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
-    await db.from("design_requests").delete().eq("id", id);
-  }
-});
-
-async function implementationJob(db: ReturnType<typeof localDb>, id: string, run = { runId: "44", runAttempt: 1 }) {
-    const submissionId = randomUUID();
-    await reserveAnalysis(db, { requestId: id, userId: owner, submissionId, baseVersion: 0, payloadHash: "worker", limit: 4 });
-    await finishAnalysis(db, { requestId: id, userId: owner, submissionId, baseVersion: 0,
-      analysis: { response: "Approved", plan: { steps: [{ id: "step-1", action: "Make gallery blue", target: "/gallery" }] }, requirements: ["Make gallery blue"], ambiguities: [], clarifying_questions: [], ready: true }, answers: [], limit: 4 });
-    const { reserveTechnicalDesignJob, claimTechnicalDesignJob } = await import("../../../server/services/technical-design-jobs.service");
-    const { job } = await reserveTechnicalDesignJob(db, { requestId: id, userId: owner, repositorySha: "a".repeat(40), model: "gpt-5.4", promptVersion: "image-implementation-v1" });
-    expect((await claimTechnicalDesignJob(db, job.id, run)).claimed).toBe(true);
-    return job;
-}
-
-it('review and repair share the design token allowance and reject completed worker tokens', async () => {
-  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
-  vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
-  const db = localDb();
-  const id = await createDesignRequest(db);
-  let server: ReturnType<typeof createServer> | undefined;
-  try {
-    const job = await implementationJob(db, id);
-    await chatModel(db, id, 'analysis', success).generate(modelInput);
-    await chatModel(db, id, 'clarification', success).generate(modelInput);
-    const { generateKeyPair, exportJWK, SignJWT } = await import('jose');
-    const { publicKey, privateKey } = await generateKeyPair('RS256');
-    const jwk = { ...await exportJWK(publicKey), kid: 'review-test' };
-    const transport = fetch;
-    let calls = 0;
-    vi.stubGlobal('fetch', async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(url).includes('token.actions.githubusercontent.com/.well-known/jwks')) return Response.json({ keys: [jwk] });
-      if (String(url).includes('api.github.com/repos/owner/project/pulls/7')) return Response.json({ state: 'open', head: { sha: 'a'.repeat(40), ref: `agent/design-${id}`, repo: { full_name: 'owner/project' } } });
-      if (String(url) !== 'https://api.openai.com/v1/responses') return transport(url, init);
-      calls++;
-      return new Response(JSON.stringify({ id: 'resp_review', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }));
-    });
-    await budgetResponse({ ...responsesConfig, aiModel: 'gpt-5.4' }, db, id, owner, 'implementation', { model: 'gpt-5.4', input: [] });
-    vi.mocked(serverSupabaseServiceRole).mockReturnValue(db);
-    vi.stubGlobal('setHeader', () => {});
-    vi.stubGlobal('useRuntimeConfig', () => ({ ...responsesConfig, planningGithubToken: 'fake', planningRepository: 'owner/project', planningRepositoryId: '123', planningWorkflowRef: 'trusted', planningSourceRef: 'master', planningBackendUrl: 'https://backend.test', planningCodexModel: 'gpt-5.4' }));
-    server = createServer(toNodeListener(createApp().use(createRouter().post('/jobs/:id/responses', verificationResponses).post('/jobs/:id/budget', verificationBudgetEndpoint))));
-    server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    const send = (token: string, jobId = job.id) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${jobId}/responses`, {
-      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }),
-    });
-    for (const [runId, stage] of [['45', 'verification'], ['45', 'repair'], ['46', 'verification']] as const) {
-      const scope = { runId, runAttempt: 1, stage, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
-      const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: runId, run_attempt: '1' })
-        .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
-      const budgetRequest = (action: string, extra = {}) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, stage, head: scope.head, contextRunId: '44', prNumber: 7, ...extra }) });
-      expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
-      expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
-      const authorization = await budgetRequest('authorize');
-      expect(authorization.status).toBe(200);
-      const { token } = await authorization.json();
-      expect((await send(token, randomUUID())).status).toBe(401);
-      expect((await send(token)).status).toBe(200);
-      expect((await budgetRequest('complete')).status).toBe(200);
-      if (stage === 'repair') expect((await budgetRequest('dispatch')).status).toBe(200);
-      expect((await send(token)).status).not.toBe(200);
-    }
-    expect(calls).toBe(4);
-    expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: 'running', reservation: null, spent_tokens: 2260, stages: { analysis: { spent_tokens: 1100 }, clarification: { spent_tokens: 1100 }, implementation: { spent_tokens: 15 }, verification: { spent_tokens: 30 }, repair: { spent_tokens: 15 } } });
-  } finally {
-    server?.closeAllConnections();
-    if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
-    await db.from('design_requests').delete().eq('id', id);
-  }
-});
-
-it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'rerun-no-call'] as const)('review/repair %s stops truthfully without resetting or forwarding unauthorized work', async mode => {
-  const { authorizeVerification, verificationBudget } = await import('../../../server/services/design-worker-budget.service');
-  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', mode === 'exhausted' ? '1050030' : mode === 'repair-exhausted' ? '1050045' : '2000000');
-  vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
-  const db = localDb(); const id = await createDesignRequest(db);
-  let server: ReturnType<typeof createServer> | undefined;
-  try {
-    const job = await implementationJob(db, id);
-    const transport = fetch;
-    let calls = 0; let release!: () => void; let entered!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const active = new Promise<void>(resolve => { entered = resolve; });
-    vi.stubGlobal('fetch', async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(url) !== 'https://api.openai.com/v1/responses') return transport(url, init);
-      calls++; if (mode === 'overlap' && calls === 2) { entered(); await gate; }
-      return new Response(JSON.stringify({ id: 'resp_review', model: 'gpt-5.4', service_tier: 'default', status: 'completed',
-        ...(mode === 'missing' && calls > 1 ? {} : { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } } }) }));
-    });
-    await budgetResponse({ ...responsesConfig, aiModel: 'gpt-5.4' }, db, id, owner, 'implementation', { model: 'gpt-5.4', input: [] });
-    vi.mocked(serverSupabaseServiceRole).mockReturnValue(db); vi.stubGlobal('setHeader', () => {}); vi.stubGlobal('useRuntimeConfig', () => responsesConfig);
-    server = createServer(toNodeListener(createApp().use(createRouter().post('/jobs/:id/responses', verificationResponses))));
-    server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    const scope = { runId: '45', runAttempt: 1, stage: 'verification' as 'verification' | 'repair', head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
-    const send = (token: string) => transport(`http://127.0.0.1:${(server!.address() as { port: number }).port}/jobs/${job.id}/responses`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-5.4', input: [] }) });
-    if (mode === 'exhausted') {
-      await expect(authorizeVerification(db, job.id, scope, responsesConfig.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-    } else {
-      let { token } = await authorizeVerification(db, job.id, scope, responsesConfig.planningInputTokenBound);
-      if (mode === 'overlap') {
-        const pending = send(token); await active;
-        try {
-          expect((await send(token)).status).toBe(409);
-          await expect(authorizeVerification(db, job.id, scope, responsesConfig.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
-          expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: 'running', reservation: { stage: 'verification' } });
-        } finally { release(); }
-        expect((await pending).status).toBe(200);
-        await verificationBudget(db, job.id, scope, 'complete');
-        expect(calls).toBe(2); return;
-      }
-      if (mode !== 'no-call') expect((await send(token)).status).toBe(mode === 'missing' ? 422 : 200);
-      if (mode === 'repair-exhausted' || mode === 'rerun-no-call') {
-        await verificationBudget(db, job.id, scope, 'complete');
-        if (mode === 'repair-exhausted') {
-          scope.stage = 'repair';
-          await expect(authorizeVerification(db, job.id, scope, responsesConfig.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-        } else {
-          scope.runId = '46'; ({ token } = await authorizeVerification(db, job.id, scope, responsesConfig.planningInputTokenBound));
-          await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-        }
-      } else await expect(verificationBudget(db, job.id, scope, 'complete')).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-      expect((await send(token)).status).toBe(422);
-    }
-    expect(calls).toBe(['missing', 'repair-exhausted', 'rerun-no-call'].includes(mode) ? 2 : 1);
-    expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: 'stopped', reservation: mode === 'missing' ? { stage: 'verification' } : null });
-    expect((await getRequestWithDraft(db, id, owner)).budget_status).toBe('stopped');
-    await expect(authorizeVerification(db, job.id, { ...scope, runId: '47', stage: 'repair' }, responsesConfig.planningInputTokenBound)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-  } finally {
-    server?.closeAllConnections(); if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
-    await db.from('design_requests').delete().eq('id', id);
-  }
-});
-
 it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a new process and stages', async mode => {
   const { fork } = await import('node:child_process');
   const db = localDb(); const id = await createDesignRequest(db);
@@ -662,7 +327,7 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
     const killed = once(child, 'exit'); child.kill('SIGKILL'); await killed;
     expect(calls).toBe(mode === 'forwarded' ? 1 : 0);
     const held = await inspectBudget(localDb(), { p_id: id, p_owner: owner });
-    expect(held).toMatchObject({ spent_tokens: 0, reservation: { stage: 'analysis', amount_tokens: 1055768 } });
+    expect(held).toMatchObject({ spent_tokens: 0, reservation: { stage: 'analysis', amount_tokens: chatReservation } });
     vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
     const neverCalled = vi.fn(success);
     await expect(chatModel(localDb(), id, 'clarification', neverCalled).generate(modelInput)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
@@ -673,39 +338,4 @@ it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a
     child.kill('SIGKILL'); upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));
     await db.from('design_requests').delete().eq('id', id);
   }
-});
-
-
-it.each(['identity', 'status', 'error', 'empty-id', 'cached-overflow', 'response-id', 'event-name', 'after-terminal'])('retains uncertain usage for inconsistent %s responses', async mode => {
-  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
-  const db = localDb(); const id = await createDesignRequest(db);
-  const result = { id: mode === 'empty-id' ? '' : 'resp_final', model: responsesConfig.aiModel, service_tier: 'default', status: 'completed', usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: mode === 'cached-overflow' ? 11 : 0 } } };
-  const stream = !['empty-id', 'cached-overflow'].includes(mode);
-  const events = [
-    { type: 'response.created', response: { id: mode === 'identity' ? 'resp_other' : result.id } },
-    ...(mode === 'error' ? [{ type: 'error', message: 'failed' }] : []),
-    ...(mode === 'response-id' ? [{ type: 'response.output_text.delta', response_id: 'resp_other', delta: 'text' }] : []),
-    { type: mode === 'status' ? 'response.failed' : 'response.completed', response: result },
-    ...(mode === 'after-terminal' ? [{ type: 'response.output_text.delta', delta: 'late' }] : []),
-  ];
-  const fake = vi.fn(async () => new Response(stream ? events.map(event => `${mode === 'event-name' ? 'event: response.failed\n' : ''}data: ${JSON.stringify(event)}\n\n`).join('') : JSON.stringify(result)));
-  try {
-    await expect(budgetResponse(responsesConfig, db, id, owner, 'analysis', { model: responsesConfig.aiModel, input: [], stream }, fake)).rejects.toMatchObject({ code: 'BUDGET_STOP' });
-    expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: 'stopped', spent_tokens: 0, reservation: { stage: 'analysis' } });
-    expect(fake).toHaveBeenCalledTimes(1);
-  } finally { await db.from('design_requests').delete().eq('id', id); }
-});
-
-it('reserves the configured input bound for image requests before forwarding', async () => {
-  vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
-  const db = localDb(); const id = await createDesignRequest(db);
-  try {
-    await budgetResponse({ ...responsesConfig, aiModel: 'gpt-5.4' }, db, id, owner, 'analysis', {
-      model: 'gpt-5.4', input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,ZmFrZQ==', detail: 'original' }] }],
-    }, async () => {
-      expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({ reservation: { amount_tokens: 1058192 } });
-      return Response.json({ id: 'resp_image', model: 'gpt-5.4', service_tier: 'default', status: 'completed', usage: { input_tokens: 12001, output_tokens: 5, total_tokens: 12006, input_tokens_details: { cached_tokens: 0 } } });
-    });
-    expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: 'running', reservation: null, spent_tokens: 12006 });
-  } finally { await db.from('design_requests').delete().eq('id', id); }
 });
