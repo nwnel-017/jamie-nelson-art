@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HandoffError } from "./errors";
+import { HandoffError } from "./http/errors";
 
 export const items = z.array(z.string().trim().min(1).max(4000)).max(100);
 export const planSchema = z

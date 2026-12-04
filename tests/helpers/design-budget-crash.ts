@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { createAiModel } from "../../server/utils/agent/model-factory";
+import { createAiModel } from "../../server/utils/agent/models/model-factory";
 
 const [url, id, mode, upstream] = process.argv.slice(2) as [string, string, string, string];
 if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Disposable local DB required');

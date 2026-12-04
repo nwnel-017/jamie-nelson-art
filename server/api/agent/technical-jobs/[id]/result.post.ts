@@ -2,14 +2,14 @@ import { z } from "zod";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
-import { requireDesignRequestId } from "@server/utils/agent/request-id";
-import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
-import { readAgentBody } from "@server/utils/agent/read-body";
-import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
+import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
+import { readPlanningConfig } from "@server/utils/agent/github/workflow";
+import { readAgentBody } from "@server/utils/agent/http/read-body";
+import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
 import {
   finishTechnicalDesignJob,
   failTechnicalDesignJob,
-} from "@server/services/technical-design-jobs.service";
+} from "@server/services/agent/implementation/technical-design-jobs.service";
 
 const resultSchema = z.discriminatedUnion("status", [
   z

@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import * as h3 from "h3";
 import { client, owner, setResponses, fakeCompletion } from "./requirements-boundaries";
-import { getCanvaVerifiers } from "../../server/utils/agent/canva";
+import { getCanvaVerifiers } from "../../server/utils/agent/canva/canva";
 
 export async function startRequirementsServer(
   output: string,

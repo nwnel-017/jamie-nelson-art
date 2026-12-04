@@ -11,8 +11,8 @@ import {
   bearerToken,
   verifyDesign,
   type CanvaVerifiers,
-} from "../../../server/utils/agent/canva";
-import { HandoffError } from "../../../server/utils/agent/errors";
+} from "../../../server/utils/agent/canva/canva";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 
 const appId = "test-app";
 

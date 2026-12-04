@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import { HandoffError } from "@server/utils/agent/errors";
+import { HandoffError } from "@server/utils/agent/http/errors";
 
 export const WEBSITE_DESIGNS_BUCKET = "website_designs";
 

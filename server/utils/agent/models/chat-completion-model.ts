@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AiModelAdapter, type AiModel, type RecordModelUsage } from "./ai-model";
-import { HandoffError } from "./errors";
+import { HandoffError } from "../http/errors";
 import { matchesResponseModel } from "./provider-endpoint";
 
 interface ChatCompletionConfig {

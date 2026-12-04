@@ -2,16 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../../types/supabase/database";
-import { budgetResponse, inspectBudget, reserveBudget, settleBudget } from "../../../server/services/design-budget.service";
-import { createAiModel } from "../../../server/utils/agent/model-factory";
+import { budgetResponse, inspectBudget, reserveBudget, settleBudget } from "../../../server/services/agent/budget/budget.service";
+import { createAiModel } from "../../../server/utils/agent/models/model-factory";
 import {
   getRequestWithDraft,
   reserveAnalysis,
   finishAnalysis,
-} from "../../../server/services/design-drafts.service";
-import { createTestModel } from "../../../server/utils/agent/test-model";
-import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
-import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
+} from "../../../server/services/agent/requirements/design-drafts.service";
+import { createTestModel } from "../../../server/utils/agent/models/test-model";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
+import { initialDraftAnalysis } from "../../../server/utils/agent/requirements/draft-analysis";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
@@ -20,7 +20,7 @@ import verificationResponses from "../../../server/api/agent/technical-jobs/[id]
 import responses from "../../../server/api/agent/technical-jobs/[id]/responses.post";
 import clarify from "../../../server/api/agent/clarify-requirements/[id].post";
 import { serverSupabaseServiceRole } from "#supabase/server";
-import { getCanvaVerifiers } from "../../../server/utils/agent/canva";
+import { getCanvaVerifiers } from "../../../server/utils/agent/canva/canva";
 
 vi.mock("#supabase/server", () => ({ serverSupabaseServiceRole: vi.fn() }));
 afterEach(() => {
@@ -472,8 +472,8 @@ it.each(["short", "long"])("Implementation %s context settles on the original an
 });
 
 it.each(process.env.BUDGET_CLI_PROXY ? ["http", "exhausted", "cli", "compact", "missing", "failed", "truncated", "drop", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"] : ["http", "exhausted", "missing", "failed", "truncated", "state", "overlap", "hosted-tool", "forged-update", "alternate-provider"])("scoped worker %s binds its job and gates completion on durable usage", async (mode) => {
-  const { authorizeWorker, workerBudget } = await import("../../../server/services/design-worker-budget.service");
-  const { finishTechnicalDesignJob } = await import("../../../server/services/technical-design-jobs.service");
+  const { authorizeWorker, workerBudget } = await import("../../../server/services/agent/budget/worker-budget.service");
+  const { finishTechnicalDesignJob } = await import("../../../server/services/agent/implementation/technical-design-jobs.service");
   const tokenAllowance = mode === "exhausted" ? config.planningInputTokenBound + 30 : 2000000;
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(tokenAllowance));
   vi.stubEnv("AI_DESIGN_WORKER_SECRET", "test-only-worker-secret-at-least-32-bytes");
@@ -590,7 +590,7 @@ async function implementationJob(db: ReturnType<typeof client>, id: string, run 
     await reserveAnalysis(db, { requestId: id, userId: "budget-owner", submissionId, baseVersion: 0, payloadHash: "worker", limit: 4 });
     await finishAnalysis(db, { requestId: id, userId: "budget-owner", submissionId, baseVersion: 0,
       analysis: { response: "Approved", plan: { steps: [{ id: "step-1", action: "Make gallery blue", target: "/gallery" }] }, requirements: ["Make gallery blue"], ambiguities: [], clarifying_questions: [], ready: true }, answers: [], limit: 4 });
-    const { reserveTechnicalDesignJob, claimTechnicalDesignJob } = await import("../../../server/services/technical-design-jobs.service");
+    const { reserveTechnicalDesignJob, claimTechnicalDesignJob } = await import("../../../server/services/agent/implementation/technical-design-jobs.service");
     const { job } = await reserveTechnicalDesignJob(db, { requestId: id, userId: "budget-owner", repositorySha: "a".repeat(40), model: "gpt-5.4", promptVersion: "image-implementation-v1" });
     expect((await claimTechnicalDesignJob(db, job.id, run)).claimed).toBe(true);
     return job;
@@ -653,7 +653,7 @@ it('review and repair share the design token allowance and reject completed work
 });
 
 it.each(['missing', 'no-call', 'exhausted', 'repair-exhausted', 'overlap', 'rerun-no-call'] as const)('review/repair %s stops truthfully without resetting or forwarding unauthorized work', async mode => {
-  const { authorizeVerification, verificationBudget } = await import('../../../server/services/design-worker-budget.service');
+  const { authorizeVerification, verificationBudget } = await import('../../../server/services/agent/budget/worker-budget.service');
   vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', mode === 'exhausted' ? '1050030' : mode === 'repair-exhausted' ? '1050045' : '2000000');
   vi.stubEnv('AI_DESIGN_WORKER_SECRET', 'test-only-worker-secret-at-least-32-bytes');
   const db = client(); const id = await update(db);

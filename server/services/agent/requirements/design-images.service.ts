@@ -4,8 +4,8 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import { validateUploadedImage } from "@server/utils/agent/handoff/image";
-import { HandoffError } from "@server/utils/agent/errors";
-import { getDesignRequest } from "./design-requests.service";
+import { HandoffError } from "@server/utils/agent/http/errors";
+import { getDesignRequest } from "../design-requests.service";
 import { getDesignDraft } from "./design-drafts.service";
 
 type Client = SupabaseClient<Database>;
