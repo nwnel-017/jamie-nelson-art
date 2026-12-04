@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HandoffError } from "../errors";
+import { HandoffError } from "../http/errors";
 
 export const PLANNING_WORKFLOW = "implement-design.yml";
 export const TECHNICAL_PROMPT_VERSION = "image-implementation-v1";

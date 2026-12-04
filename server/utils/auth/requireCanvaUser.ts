@@ -1,6 +1,6 @@
 import { getHeader, type H3Event } from "h3";
-import { authorizeCanvaUser, bearerToken } from "../agent/canva";
-import { canUseLocalCanvaAccess } from "../agent/local-access";
+import { authorizeCanvaUser, bearerToken } from "../agent/canva/canva";
+import { canUseLocalCanvaAccess } from "../agent/canva/local-access";
 
 interface CanvaAuthConfig {
   canvaAppId: string;

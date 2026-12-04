@@ -1,20 +1,20 @@
-import { budgetStop } from "./design-budget.service";
+import { budgetStop } from "../budget/budget.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import { getRequestWithDraft } from "@server/services/design-drafts.service";
-import { HandoffError } from "@server/utils/agent/errors";
+import { getRequestWithDraft } from "@server/services/agent/requirements/design-drafts.service";
+import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   resolvePlanningCommit,
   dispatchPlanningWorkflow,
   type PlanningConfig,
-} from "@server/utils/agent/planning/github-planning";
+} from "@server/utils/agent/github/workflow";
 import {
   getTechnicalDesignJobForDraft,
   reserveTechnicalDesignJob,
   markTechnicalJobDispatched,
   markTechnicalJobDispatchFailed,
   type TechnicalDesignJob,
-} from "@server/services/technical-design-jobs.service";
+} from "@server/services/agent/implementation/technical-design-jobs.service";
 
 function implementationResponse(job: TechnicalDesignJob, draftVersion: number) {
   if (job.status === "dispatching") {

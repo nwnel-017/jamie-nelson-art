@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "vitest";
-import { HandoffError } from "../../../server/utils/agent/errors";
-import type { PlanningConfig } from "../../../server/utils/agent/planning/github-planning";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
+import type { PlanningConfig } from "../../../server/utils/agent/github/workflow";
 import {
   planningRunFromWebhook,
   verifyPlanningWebhook,
-} from "../../../server/utils/agent/planning/github-planning-webhook";
+} from "../../../server/utils/agent/github/webhook";
 
 const config: PlanningConfig = {
   token: "test-token",

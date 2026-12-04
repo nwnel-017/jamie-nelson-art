@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import { HandoffError } from "@server/utils/agent/errors";
+import { HandoffError } from "@server/utils/agent/http/errors";
 
 export const resultEmailSchema = z
   .object({

@@ -2,10 +2,10 @@ import { createClient } from "@supabase/supabase-js";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { beforeAll, test } from "vitest";
-import { gatherRequirements } from "../../../server/services/gather-requirements.service";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { gatherRequirements } from "../../../server/services/agent/requirements/gather-requirements.service";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { parseHandoff } from "../../../server/utils/agent/handoff/validation";
-import { createTestModel } from "../../../server/utils/agent/test-model";
+import { createTestModel } from "../../../server/utils/agent/models/test-model";
 import type { Database } from "../../../types/supabase/database";
 
 const designToken = "signed-design-token";
@@ -174,7 +174,7 @@ test("gathering uploads and reserves before analysis, saves a draft, and replays
   const model = {
     generate: async (
       input: Parameters<
-        import("../../../server/utils/agent/ai-model").AiModel["generate"]
+        import("../../../server/utils/agent/models/ai-model").AiModel["generate"]
       >[0],
     ) => {
       calls.push("generate");
@@ -293,7 +293,7 @@ test("upload failures prevent inserting a design request", async () => {
 
 test("the test model runs through gathering and saves its clarification questions", async () => {
   const { client, calls } = gatherDatabase();
-  const result = await gatherRequirements(client, "owner", gatherInput(), createTestModel());
+  const result = await gatherRequirements(client, "owner", gatherInput(), { generate: createTestModel() });
   assert.deepEqual(calls, [
     "upload",
     "insert design_requests",

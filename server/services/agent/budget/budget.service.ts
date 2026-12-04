@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
-import { providerEndpoint, matchesResponseModel } from "@server/utils/agent/provider-endpoint";
-import { HandoffError } from "@server/utils/agent/errors";
+import { providerEndpoint, matchesResponseModel } from "@server/utils/agent/models/provider-endpoint";
+import { HandoffError } from "@server/utils/agent/http/errors";
 
 export const budgetStopMessage =
   "Design update stopped because its spending allowance is exhausted or uncertain. Your progress has been kept. Contact the developer.";

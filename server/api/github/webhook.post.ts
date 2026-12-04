@@ -2,13 +2,13 @@
 import { getHeader } from "h3";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
-import { readPlanningConfig } from "@server/utils/agent/planning/github-planning";
+import { readPlanningConfig } from "@server/utils/agent/github/workflow";
 import {
   verifyPlanningWebhook,
   planningRunFromWebhook,
-} from "@server/utils/agent/planning/github-planning-webhook";
-import { agentRequestError, HandoffError } from "@server/utils/agent/errors";
-import { reconcileTechnicalDesignRun } from "@server/services/technical-design-jobs.service";
+} from "@server/utils/agent/github/webhook";
+import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
+import { reconcileTechnicalDesignRun } from "@server/services/agent/implementation/technical-design-jobs.service";
 
 export default defineEventHandler(async (event) => {
   try {

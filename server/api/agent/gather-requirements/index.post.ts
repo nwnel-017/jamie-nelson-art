@@ -1,13 +1,13 @@
-import { createFlowLog } from "@server/utils/agent/flow-log";
+import { createFlowLog } from "@server/utils/agent/http/flow-log";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireCanvaUser } from "@server/utils/auth/requireCanvaUser";
-import { readAgentBody } from "@server/utils/agent/read-body";
-import { agentRequestError } from "@server/utils/agent/errors";
+import { readAgentBody } from "@server/utils/agent/http/read-body";
+import { agentRequestError } from "@server/utils/agent/http/errors";
 import { designRequestResponse } from "@server/utils/agent/design-request";
-import { createAiModel } from "@server/utils/agent/model-factory";
+import { createAiModel } from "@server/utils/agent/models/model-factory";
 import { validateGatherRequirements } from "@server/utils/agent/handoff/submission-validation";
-import { gatherRequirements } from "@server/services/gather-requirements.service";
+import { gatherRequirements } from "@server/services/agent/requirements/gather-requirements.service";
 
 export default defineEventHandler(async (event) => {
   const log = createFlowLog("gather-requirements");

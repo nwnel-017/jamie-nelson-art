@@ -1,9 +1,9 @@
 import { SignJWT, jwtVerify } from "jose";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import { HandoffError } from "@server/utils/agent/errors";
-import { inspectBudget, markBudgetUsageUncertain, stopBudget, authorizeBudgetWorker, completeBudgetWorker, inspectBudgetWorker, budgetStop, allowance } from "./design-budget.service";
-import type { PlanningRun } from "./technical-design-jobs.service";
+import { HandoffError } from "@server/utils/agent/http/errors";
+import { inspectBudget, markBudgetUsageUncertain, stopBudget, authorizeBudgetWorker, completeBudgetWorker, inspectBudgetWorker, budgetStop, allowance } from "./budget.service";
+import type { PlanningRun } from "../implementation/technical-design-jobs.service";
 
 function signingKey() {
   const secret = process.env.AI_DESIGN_WORKER_SECRET ?? "";

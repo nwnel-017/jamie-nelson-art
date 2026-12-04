@@ -1,11 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { budgetResponse } from "../../server/services/design-budget.service";
-import { createAiModel } from "../../server/utils/agent/model-factory";
+import { budgetResponse } from "../../server/services/agent/budget/budget.service";
+import { createAiModel } from "../../server/utils/agent/models/model-factory";
 
 it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting the provider", async (mode) => {
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
-  const request = vi.fn();
-  vi.stubGlobal("fetch", request);
+  const call = vi.fn();
   const model = createAiModel(
     {
       aiProvider: "chat-completions", aiInputTokenBound: 1047576, aiMaxOutputTokens: 8192,
@@ -19,6 +18,7 @@ it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting t
     "update",
     "owner",
     "analysis",
+    call,
   );
   await expect(
     model.generate({
@@ -27,8 +27,7 @@ it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting t
       changeOptions: [],
     }),
   ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-  expect(request).not.toHaveBeenCalled();
-  vi.unstubAllGlobals();
+  expect(call).not.toHaveBeenCalled();
   vi.unstubAllEnvs();
 });
 

@@ -1,12 +1,12 @@
-import { workerBudget } from "./design-worker-budget.service";
-import { budgetStopMessage } from "./design-budget.service";
+import { workerBudget } from "../budget/worker-budget.service";
+import { budgetStopMessage } from "../budget/budget.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
-import { HandoffError } from "@server/utils/agent/errors";
+import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   requirePlanningPullRequest,
   type PlanningConfig,
-} from "@server/utils/agent/planning/github-planning";
+} from "@server/utils/agent/github/workflow";
 
 type Client = SupabaseClient<Database>;
 export type TechnicalDesignJob =

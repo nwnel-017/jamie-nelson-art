@@ -1,19 +1,19 @@
 import { getClarificationImage } from "./design-images.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
-import type { AiModel } from "@server/utils/agent/ai-model";
+import type { AiModel } from "@server/utils/agent/models/ai-model";
 import {
   latestImageAnswers,
   type DesignRequest,
 } from "@server/utils/agent/design-request";
-import { ClarificationAgent } from "@server/utils/agent/clarification-agent";
-import { HandoffError } from "@server/utils/agent/errors";
+import { ClarificationAgent } from "@server/utils/agent/requirements/clarification-agent";
+import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   parseClarificationSubmission,
   validateClarificationAnswers,
 } from "@server/utils/agent/handoff/submission-validation";
-import { submissionHash } from "@server/utils/agent/submission-hash";
-import { getDesignRequest } from "@server/services/design-requests.service";
+import { submissionHash } from "@server/utils/agent/handoff/submission-hash";
+import { getDesignRequest } from "@server/services/agent/design-requests.service";
 import {
   getDesignDraft,
   getRequestWithDraft,
@@ -21,7 +21,7 @@ import {
   finishAnalysis,
   failAnalysis,
   ANALYSIS_LIMIT,
-} from "@server/services/design-drafts.service";
+} from "@server/services/agent/requirements/design-drafts.service";
 
 export async function clarifyDesignRequest(
   supabase: SupabaseClient<Database>,
