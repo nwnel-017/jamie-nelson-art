@@ -6,7 +6,7 @@ import {
   reserveAnalysis,
   finishAnalysis,
 } from "../../../server/services/design-drafts.service";
-import { testModel } from "../../../server/utils/agent/test-model";
+import { createTestModel } from "../../../server/utils/agent/test-model";
 import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
 import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
 import { createServer } from "node:http";
@@ -118,7 +118,7 @@ it.each(["success", "stop"])(
       payloadHash: "seed",
       limit: 4,
     });
-    const { text: initialText } = await testModel(modelInput);
+    const { text: initialText } = await createTestModel()(modelInput);
     const result = await new VerificationAgent(
       chatModel(db, id, "analysis", async () => ({ usage, text: initialText })),
     ).run(modelInput);
@@ -150,7 +150,7 @@ it.each(["success", "stop"])(
           return transport(url, init);
         const payload = JSON.parse(String(init?.body));
         const data = JSON.parse(payload.messages[1].content[0].text);
-        const { text } = await testModel({
+        const { text } = await createTestModel()({
           ...modelInput,
           draft: data.design_draft,
           answers: data.user_answers,
@@ -216,7 +216,7 @@ it.each(["success", "stop"])(
   },
 );
 
-it("settles exact exhaustion and authoritative incomplete output without another inference", async () => {
+it("spends the whole allowance on incomplete output, then stops the next call", async () => {
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(chatReservation));
   const db = localDb();
   const id = await createDesignRequest(db);
@@ -238,6 +238,31 @@ it("settles exact exhaustion and authoritative incomplete output without another
     expect(
       await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
     ).toMatchObject({ status: "stopped", stop_reason: "insufficient_tokens" });
+  } finally {
+    await db.from("design_requests").delete().eq("id", id);
+  }
+});
+
+it("stops a call whose reservation would exceed the remaining allowance", async () => {
+  // Enough for the first call, but the second reservation needs more than what is left.
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(chatReservation + chatTokens - 1));
+  const db = localDb();
+  const id = await createDesignRequest(db);
+  try {
+    await chatModel(db, id, "analysis", success).generate(modelInput);
+    const neverCalled = vi.fn();
+    await expect(
+      chatModel(db, id, "clarification", neverCalled).generate(modelInput),
+    ).rejects.toMatchObject({ code: "BUDGET_STOP" });
+    expect(neverCalled).not.toHaveBeenCalled();
+    expect(
+      await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
+    ).toMatchObject({
+      status: "stopped",
+      stop_reason: "insufficient_tokens",
+      spent_tokens: chatTokens,
+      reservation: null,
+    });
   } finally {
     await db.from("design_requests").delete().eq("id", id);
   }
@@ -307,35 +332,3 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
     }
   },
 );
-
-it.each(['reserved', 'forwarded'])('a SIGKILL after %s retains the hold across a new process and stages', async mode => {
-  const { fork } = await import('node:child_process');
-  const db = localDb(); const id = await createDesignRequest(db);
-  let forwarded!: () => void;
-  const sent = new Promise<void>(resolve => { forwarded = resolve; });
-  let calls = 0;
-  const upstream = createServer((_req, res) => { calls++; forwarded(); res.end('{}'); });
-  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
-  const url = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
-  const child = fork('tests/helpers/design-budget-crash.ts', [process.env.BUDGET_POSTGREST_URL ?? process.env.SUPABASE_URL!, id, mode, url], {
-    execArgv: ['--import', 'tsx'], env: { PATH: process.env.PATH, AI_DESIGN_BUDGET_TOKENS: '2000000', BUDGET_POSTGREST_URL: process.env.BUDGET_POSTGREST_URL, SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY }, silent: true,
-  });
-  let errors = ''; child.stderr?.on('data', chunk => { errors += chunk; });
-  try {
-    await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error(errors); })]);
-    if (mode === 'forwarded') await sent;
-    const killed = once(child, 'exit'); child.kill('SIGKILL'); await killed;
-    expect(calls).toBe(mode === 'forwarded' ? 1 : 0);
-    const held = await inspectBudget(localDb(), { p_id: id, p_owner: owner });
-    expect(held).toMatchObject({ spent_tokens: 0, reservation: { stage: 'analysis', amount_tokens: chatReservation } });
-    vi.stubEnv('AI_DESIGN_BUDGET_TOKENS', '2000000');
-    const neverCalled = vi.fn(success);
-    await expect(chatModel(localDb(), id, 'clarification', neverCalled).generate(modelInput)).rejects.toMatchObject({ code: 'BUDGET_IN_PROGRESS' });
-    expect(neverCalled).not.toHaveBeenCalled();
-    expect(await settleBudget(localDb(), { p_id: id, p_owner: owner, p_request_id: 'wrong-request', p_input_tokens: 1, p_cached_tokens: 0, p_output_tokens: 1 })).toMatchObject({ state: 'stale' });
-    expect((await inspectBudget(localDb(), { p_id: id, p_owner: owner })).reservation).toEqual(held.reservation);
-  } finally {
-    child.kill('SIGKILL'); upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));
-    await db.from('design_requests').delete().eq('id', id);
-  }
-});

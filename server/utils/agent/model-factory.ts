@@ -14,7 +14,7 @@ import type { AiModel, ModelCall } from "./ai-model";
 import { createChatCompletionCall } from "./chat-completion-model";
 import { HandoffError } from "./errors";
 import { providerEndpoint } from "./provider-endpoint";
-import { testModel, testModelUsage } from "./test-model";
+import { createTestModel, testModelUsage } from "./test-model";
 
 export interface AiModelConfig {
   aiProvider: string;
@@ -37,7 +37,7 @@ function chatConfig(config: AiModelConfig) {
 
 function pickProvider(config: AiModelConfig) {
   if (config.aiProvider === "test") {
-    return { call: testModel, inputBound: testModelUsage.input_tokens, outputLimit: testModelUsage.output_tokens };
+    return { call: createTestModel(), inputBound: testModelUsage.input_tokens, outputLimit: testModelUsage.output_tokens };
   }
   const chat = config.aiProvider === "chat-completions" ? chatConfig(config) : undefined;
   if (!chat) return;

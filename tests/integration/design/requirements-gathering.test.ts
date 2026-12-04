@@ -5,7 +5,7 @@ import { beforeAll, test } from "vitest";
 import { gatherRequirements } from "../../../server/services/gather-requirements.service";
 import { HandoffError } from "../../../server/utils/agent/errors";
 import { parseHandoff } from "../../../server/utils/agent/handoff/validation";
-import { testModel } from "../../../server/utils/agent/test-model";
+import { createTestModel } from "../../../server/utils/agent/test-model";
 import type { Database } from "../../../types/supabase/database";
 
 const designToken = "signed-design-token";
@@ -293,7 +293,7 @@ test("upload failures prevent inserting a design request", async () => {
 
 test("the test model runs through gathering and saves its clarification questions", async () => {
   const { client, calls } = gatherDatabase();
-  const result = await gatherRequirements(client, "owner", gatherInput(), { generate: testModel });
+  const result = await gatherRequirements(client, "owner", gatherInput(), { generate: createTestModel() });
   assert.deepEqual(calls, [
     "upload",
     "insert design_requests",

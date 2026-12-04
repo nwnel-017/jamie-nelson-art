@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../../types/supabase/database";
 import type { AiModel } from "../../../server/utils/agent/ai-model";
 import type { DesignRequest } from "../../../server/utils/agent/design-request";
-import { testModel } from "../../../server/utils/agent/test-model";
+import { createTestModel } from "../../../server/utils/agent/test-model";
 import { initialDraftAnalysis } from "../../../server/utils/agent/draft-analysis";
 import { clarifyDesignRequest } from "../../../server/services/clarify-requirements.service";
 import {
@@ -64,12 +64,13 @@ async function drafts(t: TestContext) {
   const owner = `draft-integration-${randomUUID()}`;
   const ids: string[] = [];
   let calls = 0;
-  const counted: AiModel = {
+  const countedModel = (needsClarification: boolean): AiModel => ({
     generate: async (input) => {
       calls++;
-      return testModel(input);
+      return createTestModel({ needsClarification })(input);
     },
-  };
+  });
+  const counted = countedModel(true);
   const initial = async () => {
     const { data: row, error } = await client
       .from("design_requests")
@@ -138,13 +139,13 @@ async function drafts(t: TestContext) {
       assert.ifError(error);
     }
   });
-  const clarify = (request: DesignRequest, answer: string) =>
+  const clarify = (request: DesignRequest, answer: string, needsClarification = true) =>
     clarifyDesignRequest(
       client,
       request.id,
       owner,
       body(request, answer),
-      counted,
+      countedModel(needsClarification),
     );
   return {
     client,
@@ -167,7 +168,7 @@ test("clarification creates a new version and becomes ready when the target is r
   assert.equal(second.ready, false);
   assert.equal(second.draft_version, 2);
   assert.equal(second.analyze_attempts, 2);
-  const ready = await clarify(second, "/gallery");
+  const ready = await clarify(second, "/gallery", false);
   assert.equal(ready.ready, true);
   assert.equal(ready.draft_version, 3);
   assert.equal(ready.analyze_attempts, 3);
@@ -240,7 +241,7 @@ test("reusing a submission ID with different answers is rejected", async (t) => 
 test("saved draft versions remain readable and cannot be updated directly", async (t) => {
   const { client, owner, initial, clarify } = await drafts(t);
   const first = await initial();
-  await clarify(first, "/gallery");
+  await clarify(first, "/gallery", false);
   const historical = await getRequestWithDraft(client, first.id, owner, 4, 1);
   assert.deepEqual(historical.draft, first.draft);
   const immutable = await client
@@ -342,7 +343,7 @@ test("failed analysis retains the previous draft and a new submission can retry"
     clarifyDesignRequest(client, beforeFailure.id, owner, input, counted),
     code("ANALYSIS_FAILED"),
   );
-  const retried = await clarify(beforeFailure, "/gallery");
+  const retried = await clarify(beforeFailure, "/gallery", false);
   assert.equal(retried.ready, true);
   assert.equal(retried.analyze_attempts, 3);
   assert.equal(retried.draft_version, 2);
