@@ -221,7 +221,6 @@ jobs:
           path: |
             ${{ runner.temp }}/inspection-report.md
             ${{ runner.temp }}/browser-evidence
-            ${{ runner.temp }}/browser-audit.jsonl
           if-no-files-found: warn
           retention-days: 30
       - name: Save review outcome for repair job

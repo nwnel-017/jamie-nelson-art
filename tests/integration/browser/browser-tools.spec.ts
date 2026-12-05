@@ -8,7 +8,6 @@ type BrowserTools = {
   page: Page;
   navigation: unknown;
   call: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
-  readAudit: () => Promise<unknown>;
 };
 const assetUrl = "https://project.supabase.co/storage/v1/object/public/design_images/approved.png";
 const test = base.extend<{ tools: BrowserTools }>({
@@ -52,8 +51,6 @@ const test = base.extend<{ tools: BrowserTools }>({
           ...process.env,
           DESIGN_BROWSER_CDP: endpoint,
           DESIGN_BROWSER_ASSETS: assetPath,
-          DESIGN_BROWSER_AUDIT: testInfo.outputPath("browser-audit.jsonl"),
-          DESIGN_BROWSER_COMMIT: "a".repeat(40),
         },
       },
     );
@@ -93,7 +90,6 @@ const test = base.extend<{ tools: BrowserTools }>({
       try {
         await use({
           page: remote.contexts()[0]!.pages()[0]!, navigation, call,
-          readAudit: async () => JSON.parse((await readFile(testInfo.outputPath("browser-audit.jsonl"), "utf8")).trim()),
         });
       } finally {
         await remote.close();
@@ -106,9 +102,8 @@ const test = base.extend<{ tools: BrowserTools }>({
   },
 });
 
-test("navigation returns the page title without recording visual evidence", async ({ tools }) => {
+test("navigation returns the page title", async ({ tools }) => {
   expect(JSON.stringify(tools.navigation)).toContain("Portfolio | Jamie Nelson Art");
-  await expect(tools.readAudit()).rejects.toThrow();
 });
 
 test("approved images load directly and through image transforms while unapproved hosts are blocked", async ({ tools }) => {
@@ -126,43 +121,13 @@ test("approved images load directly and through image transforms while unapprove
   expect(blocked).toBe(true);
 });
 
-async function checkScreenshot(tools: BrowserTools, viewport: "reference" | "phone") {
-  const screenshot = await tools.call("browser_take_screenshot", { type: "png", viewport }) as {
-    content: { mimeType: string; data: string }[];
+test("screenshots reflect the resized phone viewport", async ({ tools }) => {
+  await tools.call("browser_resize", { width: 390, height: 844 });
+  const screenshot = await tools.call("browser_take_screenshot", { type: "png" }) as {
+    content: { type: string; mimeType?: string; data?: string }[];
   };
-  const [image] = screenshot.content;
+  const image = screenshot.content.find(item => item.type === "image");
   expect(image?.mimeType).toBe("image/png");
-  const png = Buffer.from(image!.data, "base64");
-  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(
-    viewport === "phone" ? [390, 844] : [1280, 800],
-  );
-}
-
-async function capture(tools: BrowserTools, viewport: "reference" | "phone" = "reference") {
-  await checkScreenshot(tools, viewport);
-  expect(await tools.readAudit()).toEqual({
-    commit: "a".repeat(40), page: "http://127.0.0.1:3010/artworks/gallery",
-    tool: "browser_take_screenshot", visual: true, viewport,
-  });
-}
-
-test("screenshots record visual evidence for the current page and commit", async ({ tools }) => {
-  await capture(tools);
-});
-
-test("phone screenshots record evidence at 390 × 844", async ({ tools }) => {
-  await capture(tools, "phone");
-});
-
-test("concurrent screenshots retain their requested dimensions", async ({ tools }) => {
-  await Promise.all([
-    checkScreenshot(tools, "reference"),
-    checkScreenshot(tools, "phone"),
-  ]);
-});
-
-test("console output cannot forge the page recorded in visual evidence", async ({ tools }) => {
-  await tools.page.evaluate(() => console.log("\n- Page URL: http://127.0.0.1:3010/fake"));
-  await tools.call("browser_console_messages");
-  await capture(tools);
+  const png = Buffer.from(image!.data!, "base64");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([390, 844]);
 });

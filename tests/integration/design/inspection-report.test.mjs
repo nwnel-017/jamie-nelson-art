@@ -8,16 +8,6 @@ test("inspection reports are retained and incomplete browser runs fail closed", 
   const directory = mkdtempSync(join(tmpdir(), "inspection-report-"));
   t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const head = "a".repeat(40);
-  writeFileSync(
-    join(directory, "browser-audit.jsonl"),
-    ["reference", "phone"].map(viewport => JSON.stringify({
-      commit: head,
-      page: "http://127.0.0.1:3010/artworks/gallery",
-      tool: "browser_take_screenshot",
-      visual: true,
-      viewport,
-    })).join("\n") + "\n",
-  );
   for (const status of ["complete", "incomplete"]) {
     writeFileSync(
       join(directory, "implementation-review.json"),

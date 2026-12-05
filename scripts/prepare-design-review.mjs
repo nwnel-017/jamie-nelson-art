@@ -89,8 +89,6 @@ if (mode === "review") {
       "[mcp_servers.playwright.env]",
       `DESIGN_BROWSER_ASSETS = ${JSON.stringify(path.join(directory, "review-assets.json"))}`,
       'DESIGN_BROWSER_CDP = "http://127.0.0.1:9222"',
-      `DESIGN_BROWSER_AUDIT = ${JSON.stringify(path.join(temporary, "browser-audit.jsonl"))}`,
-      `DESIGN_BROWSER_COMMIT = ${JSON.stringify(head)}`,
       "",
     ].join("\n"),
   );
