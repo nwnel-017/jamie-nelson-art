@@ -102,21 +102,9 @@ test("worker JWT validation binds the repository, workflow, ref, audience and or
     { runId: "456", runAttempt: 2 },
   );
   await assert.rejects(verify(notificationToken), unauthorized);
-  const statusToken = await sign(
-    { ...notificationClaims, event_name: "status" },
-    `${config.backendUrl}/design-result-email`,
-  );
-  assert.deepEqual(
-    await verifyGitHubWorkerToken(
-      statusToken,
-      config,
-      keys as Parameters<typeof verifyGitHubWorkerToken>[2],
-      "notification",
-    ),
-    { runId: "456", runAttempt: 2 },
-  );
   for (const overrides of [
     { event_name: "pull_request" },
+    { event_name: "status" },
     { repository_id: "999" },
     { workflow_ref: claims.workflow_ref },
   ]) {

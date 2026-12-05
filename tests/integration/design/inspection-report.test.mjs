@@ -21,7 +21,13 @@ test("inspection reports are retained and incomplete browser runs fail closed", 
     writeFileSync(
       join(directory, "implementation-review.json"),
       JSON.stringify({
-        findings: [],
+        findings: [{
+          severity: "blocking",
+          file: "app/pages/gallery.vue",
+          line: 12,
+          evidence: "The featured painting is missing from the gallery.",
+          recommendation: "Render the approved artwork above the grid.",
+        }],
         inspection: {
           status,
           commit: head,
@@ -53,5 +59,8 @@ test("inspection reports are retained and incomplete browser runs fail closed", 
     );
     assert.match(report, new RegExp(head));
     assert.match(report, new RegExp(`Status: ${status}`));
+    assert.match(report, /app\/pages\/gallery\.vue:12/);
+    assert.match(report, /The featured painting is missing from the gallery\./);
+    assert.match(report, /Render the approved artwork above the grid\./);
   }
 });

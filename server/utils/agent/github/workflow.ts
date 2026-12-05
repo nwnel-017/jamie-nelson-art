@@ -108,26 +108,50 @@ function githubHeaders(config: PlanningConfig) {
 
 export async function resolvePlanningCommit(
   config: PlanningConfig,
+  designId: string,
   request: typeof fetch = fetch,
 ): Promise<string> {
+  const repository = `https://api.github.com/repos/${config.repository}`;
+  const branch = `heads/agent/design-${encodeURIComponent(designId)}`;
+  const sha = z.string().regex(/^[0-9a-f]{40}$/);
+  const options = { headers: githubHeaders(config), redirect: "error" } as const;
   try {
+    const reference = await request(`${repository}/git/ref/${branch}`, options);
+    if (reference.ok) {
+      return z.object({ ref: z.literal(`refs/${branch}`), object: z.object({ sha }) })
+        .parse(await reference.json()).object.sha;
+    }
+    if (reference.status !== 404) throw new Error();
+
     const response = await request(
-      `https://api.github.com/repos/${config.repository}/commits/${encodeURIComponent(config.sourceRef)}`,
-      {
-        headers: githubHeaders(config),
-        redirect: "error",
-      },
+      `${repository}/commits/${encodeURIComponent(config.sourceRef)}`,
+      options,
     );
     if (!response.ok) throw new Error();
-    return z
-      .object({ sha: z.string().regex(/^[0-9a-f]{40}$/) })
-      .parse(await response.json()).sha;
+    return z.object({ sha }).parse(await response.json()).sha;
   } catch {
     throw new HandoffError(
       502,
       "Could not resolve the source repository commit.",
       "SOURCE_UNAVAILABLE",
     );
+  }
+}
+
+export async function requirePlanningPullRequest(
+  config: PlanningConfig,
+  input: { designId: string; prNumber: number; head: string },
+  request: typeof fetch = fetch,
+): Promise<void> {
+  const response = await request(
+    `https://api.github.com/repos/${config.repository}/pulls/${input.prNumber}`,
+    { headers: githubHeaders(config), redirect: "error" },
+  );
+  const pr = response.ok ? await response.json() : null;
+  if (pr?.state !== "open" || pr.head?.sha !== input.head ||
+      pr.head?.ref !== `agent/design-${input.designId}` ||
+      pr.head?.repo?.full_name !== config.repository) {
+    throw new HandoffError(403, "The pull request must match the current design commit.");
   }
 }
 

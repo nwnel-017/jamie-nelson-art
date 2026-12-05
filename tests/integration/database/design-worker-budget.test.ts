@@ -325,8 +325,13 @@ describe.skipIf(!process.env.BUDGET_CLI_PROXY)("worker CLI", () => {
   });
 });
 
-it('review and repair share the design token allowance and reject completed worker tokens', async (t) => {
+it('Design verification shares the design token allowance and rejects completed worker tokens', async (t) => {
   const { db, id, job } = await setupJob(t);
+  const publication = await db.rpc('record_technical_design_publication', {
+    p_job_id: job.id, p_run_id: '44', p_run_attempt: 1, p_pr_number: 7, p_head_sha: 'a'.repeat(40),
+  });
+  expect(publication.error).toBeNull();
+  expect(publication.data).toBe(true);
   await chatModel(db, id, 'analysis', success).generate(modelInput);
   await chatModel(db, id, 'clarification', success).generate(modelInput);
   const { generateKeyPair, exportJWK, SignJWT } = await import('jose');
@@ -342,6 +347,9 @@ it('review and repair share the design token allowance and reject completed work
     return Response.json(completedResponse("resp_review"));
   });
   await budgetResponse({ ...responsesConfig, aiModel: 'gpt-5.4' }, db, id, owner, 'implementation', { model: 'gpt-5.4', input: [] });
+  const completion = await db.rpc('finish_technical_design_job', { p_job_id: job.id, p_run_id: '44', p_run_attempt: 1 });
+  expect(completion.error).toBeNull();
+  expect(completion.data).toBe(true);
   const config = {
     ...responsesConfig,
     planningGithubToken: "fake",
@@ -359,35 +367,32 @@ it('review and repair share the design token allowance and reject completed work
   const send = (token: string, jobId = job.id) => sendWorkerRequest(`${url}/jobs/${jobId}/responses`, token, {
     model: workerRequest.model, input: [],
   });
-  for (const [runId, stage] of [['45', 'verification'], ['45', 'repair'], ['46', 'verification']] as const) {
-    const scope = { runId, runAttempt: 1, stage, head: 'a'.repeat(40), contextRunId: '44', prNumber: 7 };
-    const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: runId, run_attempt: '1' })
-      .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
-    const budgetRequest = (action: string, extra = {}) => transport(`${url}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, stage, head: scope.head, contextRunId: '44', prNumber: 7, ...extra }) });
-    expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
-    expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
-    const authorization = await budgetRequest('authorize');
-    expect(authorization.status).toBe(200);
-    const { token } = await authorization.json();
-    expect((await send(token, randomUUID())).status).toBe(401);
-    expect((await send(token)).status).toBe(200);
-    expect((await budgetRequest('complete')).status).toBe(200);
-    if (stage === 'repair') expect((await budgetRequest('dispatch')).status).toBe(200);
-    expect((await send(token)).status).not.toBe(200);
-  }
-  expect(calls).toBe(4);
+  const head = 'a'.repeat(40);
+  const identity = await new SignJWT({ sub: 'repo:owner/project:ref:refs/heads/trusted', repository: 'owner/project', repository_id: '123', ref: 'refs/heads/trusted', workflow_ref: 'owner/project/.github/workflows/verify-design-pr.yml@refs/heads/trusted', event_name: 'workflow_dispatch', runner_environment: 'github-hosted', run_id: '45', run_attempt: '1' })
+    .setProtectedHeader({ alg: 'RS256', kid: 'review-test' }).setIssuedAt().setExpirationTime('5m').setIssuer('https://token.actions.githubusercontent.com').setAudience('https://backend.test/technical-design-jobs').sign(privateKey);
+  const budgetRequest = (action: string, extra = {}) => transport(`${url}/jobs/${job.id}/budget`, { method: 'POST', headers: { authorization: `Bearer ${identity}`, 'content-type': 'application/json' }, body: JSON.stringify({ action, head, contextRunId: '44', prNumber: 7, ...extra }) });
+  expect((await budgetRequest('authorize', { contextRunId: '999' })).status).toBe(403);
+  expect((await budgetRequest('authorize', { head: 'b'.repeat(40) })).status).toBe(403);
+  expect((await budgetRequest('authorize', { stage: 'repair' })).status).toBe(422);
+  expect((await budgetRequest('dispatch')).status).toBe(422);
+  const authorization = await budgetRequest('authorize');
+  expect(authorization.status).toBe(200);
+  const { token } = await authorization.json();
+  expect((await send(token, randomUUID())).status).toBe(401);
+  expect((await send(token)).status).toBe(200);
+  expect((await budgetRequest('complete')).status).toBe(200);
+  expect((await send(token)).status).not.toBe(200);
+  expect(calls).toBe(2);
   const chatTokens = usage.input_tokens + usage.output_tokens;
-  const verificationTokens = workerTokens * 2;
   expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
     status: "running",
     reservation: null,
-    spent_tokens: chatTokens * 2 + workerTokens * 2 + verificationTokens,
+    spent_tokens: chatTokens * 2 + workerTokens * 2,
     stages: {
       analysis: { spent_tokens: chatTokens },
       clarification: { spent_tokens: chatTokens },
       implementation: { spent_tokens: workerTokens },
-      verification: { spent_tokens: verificationTokens },
-      repair: { spent_tokens: workerTokens },
+      verification: { spent_tokens: workerTokens },
     },
   });
 });
@@ -453,11 +458,16 @@ async function setupVerification(
   await budgetResponse({ ...responsesConfig, aiModel: workerRequest.model }, db, id, owner, "implementation", {
     model: workerRequest.model, input: [],
   });
+  const publication = await db.rpc("record_technical_design_publication", {
+    p_job_id: job.id, p_run_id: run.runId, p_run_attempt: run.runAttempt, p_pr_number: 7, p_head_sha: "a".repeat(40),
+  });
+  expect(publication.data).toBe(true);
+  const completion = await db.rpc("finish_technical_design_job", {
+    p_job_id: job.id, p_run_id: run.runId, p_run_attempt: run.runAttempt,
+  });
+  expect(completion.data).toBe(true);
   const url = await startWorkerServer(t, db, createRouter().post("/jobs/:id/responses", verificationResponses));
-  const scope = {
-    runId: "45", runAttempt: 1, stage: "verification" as const,
-    head: "a".repeat(40), contextRunId: run.runId, prNumber: 7,
-  };
+  const scope = { runId: "45", runAttempt: 1, head: "a".repeat(40), contextRunId: run.runId, prNumber: 7 };
   const authorize = (workerScope: Parameters<typeof authorizeVerification>[2] = scope) =>
     authorizeVerification(db, job.id, workerScope, workerInputBound);
   const send = (token: string) => sendWorkerRequest(`${url}/jobs/${job.id}/responses`, token, {
@@ -474,7 +484,7 @@ async function expectVerificationStopped(
   expect(upstream).toHaveBeenCalledTimes(calls);
   expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: "stopped", reservation });
   expect((await getRequestWithDraft(db, id, owner)).budget_status).toBe("stopped");
-  await expect(authorize({ ...scope, runId: "47", stage: "repair" })).rejects.toMatchObject({ code: "BUDGET_STOP" });
+  await expect(authorize({ ...scope, runId: "47" })).rejects.toMatchObject({ code: "BUDGET_STOP" });
 }
 
 it("keeps the verification reservation when a response has no usage", async (t) => {
@@ -508,35 +518,6 @@ it("stops before authorizing verification when the remaining allowance is too sm
 
   await expect(verification.authorize()).rejects.toMatchObject({ code: "BUDGET_STOP" });
   await expectVerificationStopped(verification, 1);
-});
-
-it("stops before authorizing repair when verification spends the remaining allowance", async (t) => {
-  const allowance = workerInputBound + workerTokens * 3;
-  const verification = await setupVerification(t, { allowance });
-  const { db, job, scope, authorize, send } = verification;
-  const repairScope = { ...scope, stage: "repair" as const };
-  const { token } = await authorize();
-
-  expect((await send(token)).status).toBe(200);
-  await verificationBudget(db, job.id, scope, "complete");
-  await expect(authorize(repairScope)).rejects.toMatchObject({ code: "BUDGET_STOP" });
-  expect((await send(token)).status).toBe(422);
-  await expectVerificationStopped(verification, 2);
-});
-
-it("rejects completion of a verification rerun that never calls the provider", async (t) => {
-  const verification = await setupVerification(t);
-  const { db, job, scope, authorize, send } = verification;
-  const rerunScope = { ...scope, runId: "46" };
-  const firstRun = await authorize();
-
-  expect((await send(firstRun.token)).status).toBe(200);
-  await verificationBudget(db, job.id, scope, "complete");
-
-  const rerun = await authorize(rerunScope);
-  await expect(verificationBudget(db, job.id, rerunScope, "complete")).rejects.toMatchObject({ code: "BUDGET_STOP" });
-  expect((await send(rerun.token)).status).toBe(422);
-  await expectVerificationStopped(verification, 2);
 });
 
 it("rejects overlapping verification calls and completes the first call", async (t) => {

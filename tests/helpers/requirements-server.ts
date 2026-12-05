@@ -21,6 +21,8 @@ export async function startRequirementsServer(
       return fakeCompletion();
     if (new URL(url).hostname === "api.openai.com")
       throw new Error(`Unexpected OpenAI request: ${url}`);
+    if (url.startsWith("https://api.github.com/repos/test/portfolio/git/ref/heads/agent/design-"))
+      return new Response(null, { status: 404 });
     if (url === "https://api.github.com/repos/test/portfolio/commits/master")
       return Response.json({ sha: "a".repeat(40) });
     if (

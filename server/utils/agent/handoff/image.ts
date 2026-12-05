@@ -10,8 +10,8 @@ import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
-  type HandoffImage,
-} from "./validation";
+} from "./image-limits";
+import type { HandoffImage } from "./validation";
 
 export function validateExportUrl(value: string, allowedHosts: string[]): URL {
   let url: URL;

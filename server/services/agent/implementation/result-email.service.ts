@@ -27,7 +27,7 @@ type Client = SupabaseClient<Database>;
 export async function getResultEmail(client: Client, jobId: string) {
   const { data, error } = await client
     .from("technical_design_jobs")
-    .select("result_email, email_sent_at")
+    .select("result_email, email_sent_at, status, github_run_id, published_pr_number, published_head_sha")
     .eq("id", jobId)
     .maybeSingle();
   if (error) throw new HandoffError(500, "Could not read the result email.");

@@ -9,59 +9,9 @@ function required(env, key) {
 function httpsUrl(value) {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('Preview and pull request links must use HTTPS without credentials.');
+    throw new Error('Pull request links must use HTTPS without credentials.');
   }
   return url.toString();
-}
-
-export class PreviewDeploymentError extends Error {}
-
-// Find the preview URL for this commit; deployment does not need to be ready yet.
-export async function resolvePreviewUrl(env = process.env, request = fetch) {
-  const repository = required(env, 'GITHUB_REPOSITORY');
-  const sha = required(env, 'DESIGN_HEAD_SHA');
-  if (
-    !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/.test(repository) ||
-    repository.split('/').some((part) => part === '.' || part === '..') ||
-    !/^[0-9a-f]{40}$/.test(sha)
-  ) {
-    throw new Error('Invalid repository or reviewed commit.');
-  }
-  const token = required(env, 'GH_TOKEN');
-  const environment = env.DESIGN_PREVIEW_ENVIRONMENT?.trim() || 'Preview';
-  const get = async (pathname) => {
-    const response = await request(`https://api.github.com/repos/${repository}/${pathname}`, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2026-03-10',
-      },
-    });
-    if (!response.ok)
-      throw new Error(`Could not read preview deployment (HTTP ${response.status}).`);
-    return response.json();
-  };
-  const deployments = await get(`deployments?sha=${sha}&per_page=100`);
-  if (!Array.isArray(deployments)) throw new Error('Invalid preview deployment response.');
-  for (const deployment of deployments) {
-    if (
-      deployment.sha !== sha ||
-      deployment.environment?.toLowerCase() !== environment.toLowerCase() ||
-      !Number.isSafeInteger(deployment.id) ||
-      deployment.id <= 0
-    )
-      continue;
-    const statuses = await get(`deployments/${deployment.id}/statuses?per_page=1`);
-    if (!Array.isArray(statuses)) throw new Error('Invalid preview status response.');
-    const status = statuses[0];
-    if (['failure', 'error'].includes(status?.state))
-      throw new PreviewDeploymentError('Preview deployment failed.');
-    if (status?.state === 'inactive' || !status?.environment_url) continue;
-    return httpsUrl(status.environment_url);
-  }
-  return null;
 }
 
 const escapeHtml = (value) =>
@@ -71,41 +21,41 @@ const escapeHtml = (value) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
   );
 
-function failureContent(job) {
+function failureContent(job, prUrl) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(job))
     throw new Error('Invalid technical job ID.');
+  const message = 'Something went wrong while updating your site. Please contact the developer for help.';
   return {
     subject: 'Something went wrong updating your site',
-    text: `Something went wrong while updating your site. Please contact the developer for help.\n\nRequest reference: ${job}`,
-    html: `<p>Something went wrong while updating your site. Please contact the developer for help.</p><p>Request reference: ${job}</p>`,
+    text: prUrl ? `${message}\n\nPull request: ${prUrl}` : `${message}\n\nRequest reference: ${job}`,
+    html: prUrl
+      ? `<p>${message}</p><p><a href="${escapeHtml(prUrl)}">Review the pull request</a></p>`
+      : `<p>${message}</p><p>Request reference: ${job}</p>`,
   };
 }
 
-function readyContent(env, previewUrl) {
-  const prNumber = required(env, 'DESIGN_PR_NUMBER');
-  const sha = required(env, 'DESIGN_HEAD_SHA');
-  const prUrl = httpsUrl(required(env, 'DESIGN_PR_URL'));
-  if (!/^[1-9][0-9]*$/.test(prNumber) || !/^[0-9a-f]{40}$/.test(sha))
-    throw new Error('Invalid pull request number or reviewed commit.');
-  const preview = httpsUrl(previewUrl);
+function readyContent(prNumber, prUrl) {
+  if (!/^[1-9][0-9]*$/.test(prNumber ?? '') || !prUrl)
+    throw new Error('Missing or invalid pull request.');
   return {
     subject: `Website changes are ready for approval (PR #${prNumber})`,
-    html: `<p>Your site changes are ready for approval.</p><p>The preview may take a few minutes to become available.</p><p><a href="${escapeHtml(preview)}">Open the preview</a></p><p><a href="${escapeHtml(prUrl)}">Review the pull request</a></p>`,
-    text: `Your site changes are ready for approval.\nThe preview may take a few minutes to become available.\n\nPreview: ${preview}\nPull request: ${prUrl}`,
+    html: `<p>Your site changes are ready for approval.</p><p><a href="${escapeHtml(prUrl)}">Review the pull request</a></p>`,
+    text: `Your site changes are ready for approval.\n\nPull request: ${prUrl}`,
   };
 }
 
 // Save the entire message so configuration changes cannot alter a delivery retry.
-export function createResultEmail(outcome, env, previewUrl) {
+export function createResultEmail(outcome, env) {
   if (!['ready', 'failure'].includes(outcome)) throw new Error('Invalid email outcome.');
+  const prUrl = env.DESIGN_PR_URL ? httpsUrl(env.DESIGN_PR_URL) : undefined;
   return {
     outcome,
     message: {
       from: required(env, 'RESEND_FROM_EMAIL'),
       to: [required(env, 'ADMIN_EMAIL')],
       ...(outcome === 'ready'
-        ? readyContent(env, previewUrl)
-        : failureContent(required(env, 'DESIGN_JOB_ID'))),
+        ? readyContent(env.DESIGN_PR_NUMBER, prUrl)
+        : failureContent(required(env, 'DESIGN_JOB_ID'), prUrl)),
     },
   };
 }

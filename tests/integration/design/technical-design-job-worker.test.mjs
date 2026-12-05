@@ -57,6 +57,7 @@ test("direct implementation keeps publishing and backend credentials outside the
   assert.deepEqual(jobs.report.permissions, {
     contents: "read",
     "id-token": "write",
+    actions: "write",
   });
   assert.match(
     jobs.implement.steps.find((s) => s.uses?.startsWith("openai/")).with[
@@ -65,10 +66,10 @@ test("direct implementation keeps publishing and backend credentials outside the
     /--image/,
   );
   assert.deepEqual(jobs.publish.needs, ["claim", "implement"]);
-  assert.match(
-    jobs.publish.steps.find((s) => s.name === "Open pull request").run,
-    /context_run_id/,
-  );
+  for (const job of [jobs.implement, jobs.publish]) {
+    assert.equal(job.steps.find((step) => step.name === "Check out selected execution base").with.ref,
+      "${{ needs.claim.outputs.repository_sha }}");
+  }
   assert.deepEqual(jobs.report.needs, ["claim", "implement", "publish"]);
 });
 test("claim authenticates with dedicated audience and saves exactly the approved snapshot", async (t) => {

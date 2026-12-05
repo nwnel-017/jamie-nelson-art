@@ -9,11 +9,14 @@ import { claimTechnicalDesignJob } from "@server/services/agent/implementation/t
 export default defineEventHandler(async (event) => {
   try {
     setHeader(event, "cache-control", "no-store");
-    const config = readPlanningConfig(useRuntimeConfig(event));
+    const runtime = useRuntimeConfig(event);
+    const config = readPlanningConfig(runtime);
     const worker = await requireGitHubWorker(event, config);
     const jobId = requireDesignRequestId(event);
     const supabase = serverSupabaseServiceRole<Database>(event);
-    return await claimTechnicalDesignJob(supabase, jobId, worker);
+    const storageOrigin = new URL(runtime.public.supabase.url).origin;
+    const claim = await claimTechnicalDesignJob(supabase, jobId, worker);
+    return claim.claimed ? { ...claim, storageOrigin } : claim;
   } catch (error) {
     throw agentRequestError(
       error,
