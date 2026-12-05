@@ -39,7 +39,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  checks:
+  pr:
     if: github.run_attempt == 1 && github.actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
     permissions:
@@ -48,7 +48,6 @@ jobs:
     outputs:
       head_sha: ${{ steps.pr.outputs.head_sha }}
       base_ref: ${{ steps.pr.outputs.base_ref }}
-      passed: ${{ steps.database.outcome == 'success' }}
     steps:
       - name: Validate request and resolve current PR head
         id: pr
@@ -69,54 +68,18 @@ jobs:
           [[ "$ref" == "agent/design-$DESIGN_ID" && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
           echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
           echo "base_ref=$base" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.sha }}
-          path: control
-          persist-credentials: false
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ steps.pr.outputs.head_sha }}
-          path: source
-          persist-credentials: false
-          submodules: false
-          lfs: false
-      - name: Set up Node.js 24
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            source/package-lock.json
-            source/canva-app/package-lock.json
-      - name: Run shared repository checks
-        id: ci
-        working-directory: source
-        run: bash ../control/scripts/check-repository.sh
-      - uses: supabase/setup-cli@v3
-        with:
-          version: 3.1.0
-      - name: Start local database for tests
-        id: database_start
-        working-directory: source
-        run: supabase start -x realtime,imgproxy,postgres-meta
-      - name: Run shared database checks
-        id: database
-        working-directory: source
-        run: bash ../control/scripts/check-database.sh
-      - name: Stop local database
-        if: always() && steps.database_start.outcome != 'skipped'
-        working-directory: source
-        run: supabase stop --no-backup
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: failure()
-        with:
-          name: playwright-results
-          path: source/test-results/
+
+  ci:
+    needs: pr
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.pr.outputs.head_sha }}
 
   review:
-    needs: checks
-    if: github.run_attempt == 1 && needs.checks.outputs.passed == 'true'
+    needs: [pr, ci]
+    if: github.run_attempt == 1
     runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
     permissions:
       contents: read
@@ -134,7 +97,7 @@ jobs:
       - name: Check out PR source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.checks.outputs.head_sha }}
+          ref: ${{ needs.pr.outputs.head_sha }}
           path: source
           fetch-depth: 0
           persist-credentials: false
@@ -197,7 +160,7 @@ jobs:
       - name: Prepare isolated Codex config and review prompt
         working-directory: control
         env:
-          BASE_REF: ${{ needs.checks.outputs.base_ref }}
+          BASE_REF: ${{ needs.pr.outputs.base_ref }}
           DESIGN_ID: ${{ inputs.design_id }}
         run: |
           node scripts/prepare-design-review.mjs
@@ -229,13 +192,13 @@ jobs:
         if: always() && steps.codex.outcome == 'success'
         working-directory: control
         env:
-          EXPECTED_SHA: ${{ needs.checks.outputs.head_sha }}
+          EXPECTED_SHA: ${{ needs.pr.outputs.head_sha }}
         run: node scripts/design-review-result.mjs
       - name: Retain browser inspection evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: design-inspection-${{ needs.checks.outputs.head_sha }}-${{ github.run_id }}
+          name: design-inspection-${{ needs.pr.outputs.head_sha }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/inspection-report.md
             ${{ runner.temp }}/browser-evidence
@@ -244,8 +207,8 @@ jobs:
           retention-days: 30
 
   verification-status:
-    needs: [checks, review]
-    if: always() && github.run_attempt == 1 && needs.checks.outputs.head_sha != ''
+    needs: [pr, ci, review]
+    if: always() && github.run_attempt == 1 && needs.pr.outputs.head_sha != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -254,7 +217,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         id: control
-        if: needs.checks.result == 'success' && needs.checks.outputs.passed == 'true' && needs.review.result == 'success' && needs.review.outputs.findings == '0'
+        if: needs.ci.result == 'success' && needs.review.result == 'success' && needs.review.outputs.findings == '0'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -267,7 +230,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.checks.outputs.head_sha }}
+          HEAD_SHA: ${{ needs.pr.outputs.head_sha }}
           READY_RESULT: ${{ steps.ready.outcome }}
         run: |
           state=failure

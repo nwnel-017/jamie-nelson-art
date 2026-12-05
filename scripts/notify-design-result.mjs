@@ -63,7 +63,7 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
 
   const identity = run.display_title?.match(new RegExp(implementation
     ? `^Technical design job (${uuid})$`
-    : `^Verify design PR #([1-9][0-9]*)(?: \\(repair [0-2]\\))? job (${uuid})$`, "i"));
+    : `^Verify design PR #([1-9][0-9]*) job (${uuid})$`, "i"));
   if (!identity) return null;
   const repository = env.GITHUB_REPOSITORY;
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repository) || !Number.isSafeInteger(run.id) || run.id <= 0)

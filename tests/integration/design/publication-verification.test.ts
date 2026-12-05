@@ -188,7 +188,7 @@ describe("design publication and verification handoff", () => {
   });
 
   test("verification binds the expected commit to the dispatch input", () => {
-    const validation = verification.jobs.checks.steps.find(
+    const validation = verification.jobs.pr.steps.find(
       (step: { id: string }) => step.id === "pr",
     );
     assert.equal(
@@ -204,7 +204,7 @@ describe("design publication and verification handoff", () => {
     assert.deepEqual(recorded, [{ status: "published", prNumber: 17, head: initial }]);
     assert.equal(git(remote, "rev-parse", `${initial}^`), originalMaster);
     assertDispatch(dispatches(calls())[0]!, initial);
-    const validate = verification.jobs.checks.steps.find(
+    const validate = verification.jobs.pr.steps.find(
       (step: { id: string }) => step.id === "pr",
     ).run;
     assert.equal(
@@ -278,7 +278,7 @@ describe("design publication and verification handoff", () => {
     async (t) => {
       const { run, publish } = fixture(t);
       const head = await publish();
-      const validate = verification.jobs.checks.steps.find(
+      const validate = verification.jobs.pr.steps.find(
         (step: { id: string }) => step.id === "pr",
       ).run;
       assert.notEqual(

@@ -16,7 +16,7 @@ const ci = parse(
 );
 const jobs = workflow.jobs;
 const needs = {
-  checks: { result: "success", outputs: { passed: "true" } },
+  ci: { result: "success", outputs: {} },
   review: { result: "success", outputs: { findings: "0" } },
 };
 function condition(expression, state = needs) {
@@ -40,18 +40,15 @@ const state = (changes) =>
     ]),
   );
 
-test("ordinary CI and Design verification run the same code checks without production credentials", () => {
-  const ordinary = ci.jobs.test.steps.find(step => step.run?.includes("check-repository.sh"));
-  const design = jobs.checks.steps.find(step => step.run?.includes("check-repository.sh"));
-  assert.equal(ordinary.run, "bash scripts/check-repository.sh");
-  assert.equal(design.run, "bash ../control/scripts/check-repository.sh");
-  assert.equal(design["working-directory"], "source");
-  assert.equal(jobs.checks.environment, undefined);
-  assert.equal(jobs.checks.permissions["id-token"], undefined);
-  assert.ok(ci.jobs.rls.steps.some(step => step.run === "bash scripts/check-database.sh"));
-  assert.ok(jobs.checks.steps.some(step => step.run === "bash ../control/scripts/check-database.sh"));
-  assert.match(jobs.checks.outputs.passed, /steps\.database\.outcome/);
-  assert.match(jobs.checks.if, /github\.run_attempt == 1 && github\.actor == 'github-actions\[bot\]'/);
+test("Design verification runs ordinary CI on the PR commit without production credentials", () => {
+  assert.equal(jobs.ci.uses, "./.github/workflows/ci.yml");
+  assert.equal(jobs.ci.with.ref, "${{ needs.pr.outputs.head_sha }}");
+  assert.equal(jobs.ci.secrets, undefined);
+  assert.deepEqual(jobs.review.needs, ["pr", "ci"]);
+  assert.match(jobs.pr.if, /github\.run_attempt == 1 && github\.actor == 'github-actions\[bot\]'/);
+  assert.match(ci.jobs["migration-check"].if, /github\.event_name == 'pull_request'/);
+  assert.match(ci.jobs["migration-check"].if, /!startsWith\(github\.event\.pull_request\.head\.ref, 'agent\/design-'\)/);
+  for (const job of [ci.jobs.test, ci.jobs.rls]) assert.equal(job.steps[0].with.ref, "${{ inputs.ref }}");
 });
 
 test("verification hands off after failed checks or blocking findings", () => {
@@ -59,7 +56,7 @@ test("verification hands off after failed checks or blocking findings", () => {
   const eligible = status.steps.find(step => step.id === "control").if;
   assert.equal(condition(eligible), true);
   for (const changes of [
-    { checks: { outputs: { passed: "false" } } },
+    { ci: { result: "failure" } },
     { review: { outputs: { findings: "1" } } },
     { review: { result: "failure" } },
   ]) {
