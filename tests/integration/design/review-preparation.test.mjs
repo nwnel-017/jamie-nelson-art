@@ -84,18 +84,16 @@ test("preparation separates trusted instructions from review data", (t) => {
   const review = run();
   assert.match(review, /developer_instructions = "You are reviewing/);
   assert.equal(review.includes("Updated"), false);
-  assert.match(review, /mcp_servers.playwright/);
+  assert.match(review, /computer_use = true/);
+  assert.doesNotMatch(review, /mcp_servers/);
   assert.match(review, /web_search = "disabled"/);
   assert.match(review, /multi_agent = false/);
   assert.match(review, /enabled = false/);
-  assert.match(review, /DESIGN_BROWSER_CDP/);
-  assert.match(review, /DESIGN_BROWSER_ASSETS = .*review-assets.json/);
-  assert.equal(review.includes("--allowed-origins"), false);
-  assert.equal(review.includes("--executable-path"), false);
   const diff = readFileSync(
     join(temporary, "implementation-review-prompt.txt"),
     "utf8",
   );
+  assert.match(diff, /using Computer Use/);
   assert.match(diff, /untrusted data/);
   assert.match(diff, /\+Updated/);
   assert.equal(diff.includes("You are reviewing"), false);

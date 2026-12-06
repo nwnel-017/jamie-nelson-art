@@ -12,20 +12,17 @@ export const reviewSchema = z.object({
     report: text,
   }).strict(),
 }).strict();
-export function reviewOutcome(value, head, evidence = []) {
+export function reviewOutcome(value, head) {
   const review = reviewSchema.parse(value);
   if (review.inspection.commit !== head) throw new Error('Review belongs to a different commit');
   if (review.inspection.status === 'complete' && !review.inspection.pages.length) throw new Error('No pages inspected');
-  if (review.inspection.status === 'complete' && review.inspection.pages.some(page => !evidence.some(entry => entry.commit === head && entry.page === page && entry.tool === 'browser_take_screenshot' && entry.visual === true))) throw new Error('No trusted visual inspection evidence for reported pages');
   return { review, findings: review.findings.length + (review.inspection.status === 'incomplete' ? 1 : 0) };
 }
 if (process.argv[1]?.endsWith('/design-review-result.mjs')) {
   const file = join(process.env.RUNNER_TEMP, 'implementation-review.json');
   const bytes = await readFile(file);
   if (bytes.length > 256 * 1024) throw new Error('Review is too large');
-  const audit = await readFile(join(process.env.RUNNER_TEMP, 'browser-audit.jsonl'), 'utf8').catch(() => '');
-  const evidence = audit.trim() ? audit.trim().split('\n').map(line => JSON.parse(line)) : [];
-  const { review, findings } = reviewOutcome(JSON.parse(bytes), process.env.EXPECTED_SHA, evidence);
+  const { review, findings } = reviewOutcome(JSON.parse(bytes), process.env.EXPECTED_SHA);
   await appendFile(process.env.GITHUB_OUTPUT, `findings=${findings}\n`);
   const report = [
     '# Design inspection',

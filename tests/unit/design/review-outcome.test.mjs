@@ -13,13 +13,9 @@ const review = {
     report: "Compared gallery layout to reference.",
   },
 };
-const evidence = [
-  { commit: head, page, tool: "browser_take_screenshot", visual: true },
-];
-
 describe("design review outcome", () => {
-  test("passes a complete inspection with trusted visual evidence for the reviewed commit", () => {
-    assert.equal(reviewOutcome(review, head, evidence).findings, 0);
+  test("passes a complete inspection for the reviewed commit", () => {
+    assert.equal(reviewOutcome(review, head).findings, 0);
   });
 
   test("reports an incomplete inspection as a finding", () => {
@@ -36,19 +32,11 @@ describe("design review outcome", () => {
   });
 
   test.each([
-    ["missing visual evidence", review, head, undefined],
-    [
-      "visual evidence for another commit",
-      review,
-      head,
-      [{ ...evidence[0], commit: "b".repeat(40) }],
-    ],
-    ["inspection for another commit", review, "b".repeat(40), evidence],
+    ["inspection for another commit", review, "b".repeat(40)],
     [
       "no inspected page",
       { ...review, inspection: { ...review.inspection, pages: [] } },
       head,
-      evidence,
     ],
     [
       "an external inspected page",
@@ -60,9 +48,8 @@ describe("design review outcome", () => {
         },
       },
       head,
-      evidence,
     ],
-  ])("rejects %s", (_name, value, commit, captures) => {
-    assert.throws(() => reviewOutcome(value, commit, captures));
+  ])("rejects %s", (_name, value, commit) => {
+    assert.throws(() => reviewOutcome(value, commit));
   });
 });

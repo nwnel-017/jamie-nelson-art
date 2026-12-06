@@ -40,8 +40,8 @@ Implementation of the image-driven design flow from [issue #28](https://github.c
 - Simplify workflow dependencies and remove unused technical-output schemas and validation.
 - Make only lifecycle/storage/API changes necessary to remove technical planning; preserve existing duplicate-approval protections and user-facing status behavior.
 - Defer accurate progress, completion semantics, PR links, and restart controls to issue #27. Existing status may report completion before verification finishes.
-- Give the reviewer Playwright MCP browser tools to inspect the fixture-backed local app at the reference viewport; do not add a dedicated screenshot capture pipeline.
-- Attach the reference image to review and require browser inspection. Retain its inspection report and optional screenshots for human review.
+- Ask the reviewer to use Computer Use to inspect the fixture-backed local app at the reference size and across representative screen sizes.
+- Attach the reference image to review and require browser inspection. Retain its inspection report for human review.
 - Tie Design verification to the exact reviewed commit. Later developer pushes receive ordinary CI.
 - Update focused tests for image delivery/failure, approved scope, direct Implementation handoff, and rendered Design verification.
 - Run relevant tests, lint, typecheck, and production build before opening a PR.
@@ -64,9 +64,9 @@ Implementation of the image-driven design flow from [issue #28](https://github.c
 
 - The implementation workflow is `implement-design.yml`; dispatch, OIDC, and run validation use that filename. Backend job names remain unchanged.
 - Approved context is uploaded by the isolated claim job, retained for 30 days, and passed by originating run ID to verification. Expired or missing context fails closed.
-- Generated app code builds and runs inside a container without host mounts or reviewer credentials, on an internal network with isolated gateway mode (no host bridge address), exposed through a trusted fixed-port proxy. Chromium runs in a separate credential-free container sharing only the app network namespace; the trusted host MCP wrapper controls it over a fixed debugger proxy. It uses local fixture data and the reference viewport. It must visually inspect affected pages, not only read source or accessibility snapshots.
-- A trusted browser wrapper captures from the actual browser page, records its URL and reviewed commit, and rejects navigation during capture. It never derives page identity from console or tool-result text, and does not store image pixels in the audit. Reported pages without this evidence cannot pass. Incomplete browser inspection fails review and requires human attention. Successful reports must identify the reviewed commit and inspected local URLs.
-- The Design verification status on the reviewed commit links the workflow run and its inspection report and available screenshots.
+- Generated app code builds and runs inside a container without host mounts or reviewer credentials, on an internal network with isolated gateway mode (no host bridge address), exposed through a trusted fixed-port proxy. The runner must provide a compatible Computer Use backend. Codex compares the design at the reference size and exercises the pages at representative phone and desktop sizes, checking intermediate widths when the layout warrants it.
+- Incomplete inspection fails review. The inspection report identifies the commit, local URLs, and any blocking findings.
+- The Design verification status on the reviewed commit links the workflow run and its inspection report.
 - Publish the PR and record its number and head, then settle Implementation before dispatching Design verification. The Implementation job can complete while Design verification is pending.
 - After a terminal outcome, send one email with the PR link when available. Preview availability is tracked on the PR.
-- Local checks: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm run test:integration` against local Supabase, and `npm run test:e2e`. The browser smoke test invokes Playwright MCP directly and never calls Codex.
+- Local checks: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm run test:integration` against local Supabase, and `npm run test:e2e`. The Playwright browsing tests exercise the fixture-backed app.

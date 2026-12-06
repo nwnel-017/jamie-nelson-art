@@ -115,7 +115,7 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
           WORKFLOW_REF: ${{ github.ref_name }}
         run: node scripts/fetch-design-context.mjs
-      - name: Install trusted browser tools
+      - name: Install trusted review dependencies
         working-directory: control
         run: |
           npm ci
@@ -124,13 +124,11 @@ jobs:
           docker build --file control/scripts/design-browser.Dockerfile \
             --build-context fixtures=control/tests/helpers \
             --tag design-review-app source
-      - name: Build trusted browser image
-        run: docker build --file control/scripts/design-browser-tools.Dockerfile --tag design-review-browser control
       - name: Start isolated fixture app
         run: |
           trap '
             if [ "$?" -ne 0 ]; then
-              for container in design-review-app design-review-browser design-review-proxy; do
+              for container in design-review-app design-review-proxy; do
                 echo "Startup logs for $container"
                 docker logs --tail 200 "$container" || true
               done
@@ -140,20 +138,14 @@ jobs:
           docker run --detach --name design-review-app --network design-review \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=256m design-review-app
-          docker run --detach --name design-review-browser --network container:design-review-app \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=512m design-review-browser
           docker run --detach --name design-review-proxy --network bridge \
             --read-only --cap-drop ALL --security-opt no-new-privileges --user node \
-            --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 --publish 127.0.0.1:9222:9222 \
+            --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 \
             public.ecr.aws/docker/library/node:22-bookworm-slim \
             node --input-type=module -e "$(cat control/scripts/design-browser-proxy.mjs)"
           docker network connect design-review design-review-proxy
           for attempt in {1..30}; do
-            app=1; browser=1
-            curl --fail --silent --show-error --max-time 2 http://127.0.0.1:3010/artworks/gallery > /dev/null && app=0
-            curl --fail --silent --show-error --max-time 2 http://127.0.0.1:9222/json/version > /dev/null && browser=0
-            if [[ "$app" = 0 && "$browser" = 0 ]]; then exit 0; fi
+            if curl --fail --silent --show-error --max-time 2 http://127.0.0.1:3010/artworks/gallery > /dev/null; then exit 0; fi
             sleep 1
           done
           exit 1
@@ -199,10 +191,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: design-inspection-${{ needs.pr.outputs.head_sha }}-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/inspection-report.md
-            ${{ runner.temp }}/browser-evidence
-            ${{ runner.temp }}/browser-audit.jsonl
+          path: ${{ runner.temp }}/inspection-report.md
           if-no-files-found: ignore
           retention-days: 30
 
