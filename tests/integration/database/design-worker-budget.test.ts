@@ -17,6 +17,7 @@ import { once } from "node:events";
 import { createApp, createRouter, toNodeListener } from "h3";
 import verificationBudgetEndpoint from "../../../server/api/agent/technical-jobs/[id]/verification-budget.post";
 import verificationResponses from "../../../server/api/agent/technical-jobs/[id]/verification-responses.post";
+import messages from "../../../server/api/agent/technical-jobs/[id]/implementation/v1/messages.post";
 import responses from "../../../server/api/agent/technical-jobs/[id]/responses.post";
 import { serverSupabaseServiceRole } from "#supabase/server";
 
@@ -48,7 +49,11 @@ const workerTokens = workerUsage.input_tokens + workerUsage.output_tokens;
 const workerInputBound = responsesConfig.planningInputTokenBound;
 const workerRequest = { model: "gpt-5.4", input: [], stream: true };
 
-async function setupJob(t: TestContext, allowance = defaultAllowance) {
+async function setupJob(
+  t: TestContext,
+  allowance = defaultAllowance,
+  selection: Partial<Parameters<typeof reserveTechnicalDesignJob>[1]> = {},
+) {
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(allowance));
   vi.stubEnv("AI_DESIGN_WORKER_SECRET", "test-only-worker-secret-at-least-32-bytes");
   const db = localDb();
@@ -75,6 +80,7 @@ async function setupJob(t: TestContext, allowance = defaultAllowance) {
   const { job } = await reserveTechnicalDesignJob(db, {
     requestId: id, userId: owner, repositorySha: "a".repeat(40),
     model: "gpt-5.4", promptVersion: "image-implementation-v1",
+    ...selection,
   });
   expect((await claimTechnicalDesignJob(db, job.id, run)).claimed).toBe(true);
   return { db, id, job, run };
@@ -188,6 +194,49 @@ it("scopes worker authorization to its job and run, then completes after settlin
   await expectImplementationCharge(worker, defaultAllowance);
   await expectImplementationCompleted(worker);
   expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+it.for(["complete", "truncated"])("Claude worker accounts for a %s Messages stream", async (mode, t) => {
+  const model = "claude-sonnet-4-6";
+  const { db, id, job, run } = await setupJob(t, defaultAllowance, {
+    model, implementationRunner: "claude-code", verificationModel: "gpt-5.4",
+  });
+  expect(job).toMatchObject({ implementation_runner: "claude-code", model, verification_runner: "codex", verification_model: "gpt-5.4" });
+  const { token } = await authorizeWorker(db, job.id, run);
+  const config = { ...responsesConfig, anthropicApiKey: "test-key" };
+  const router = createRouter()
+    .post("/jobs/:id/responses", responses)
+    .post("/jobs/:id/implementation/v1/messages", messages);
+  const base = await startWorkerServer(t, db, router, config);
+  const realFetch = fetch;
+  const upstream = vi.fn(async () => {
+    const events = [
+      { type: "message_start", message: {
+        type: "message", id: "msg_test", model, usage: {
+          input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 30, output_tokens: 1,
+        },
+      } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+    ];
+    return streamEvents(...events, ...(mode === "complete" ? [{ type: "message_stop" }] : []));
+  });
+  vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(url) === "https://api.anthropic.com/v1/messages" ? upstream() : realFetch(url, init),
+  );
+  const send = (jobId: string) => sendWorkerRequest(`${base}/jobs/${jobId}/implementation/v1/messages?beta=true`, token, {
+    model, messages: [{ role: "user", content: "Implement the approved design" }], max_tokens: 1000, stream: true,
+  });
+
+  expect((await send(randomUUID())).status).toBe(401);
+  expect((await sendWorkerRequest(`${base}/jobs/${job.id}/responses`, token, workerRequest)).status).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+  expect((await send(job.id)).status).toBe(mode === "complete" ? 200 : 422);
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject(
+    mode === "complete"
+      ? { status: "running", spent_tokens: 65, stages: { implementation: { input_tokens: 60, cached_tokens: 30, output_tokens: 5 } } }
+      : { status: "stopped", spent_tokens: 0 },
+  );
+  expect(upstream).toHaveBeenCalledOnce();
 });
 
 it("stops the worker when its next call cannot reserve the input bound", async (t) => {

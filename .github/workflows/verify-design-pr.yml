@@ -169,6 +169,7 @@ jobs:
         run: node control/scripts/technical-design-job-worker.mjs verification-authorize
       - name: Run read-only implementation review
         id: codex
+        if: steps.budget.outputs.runner == 'codex'
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
         with:
           allow-bot-users: github-actions[bot]
@@ -184,12 +185,19 @@ jobs:
           output-schema-file: ${{ github.workspace }}/control/.github/codex/implementation-review.schema.json
           output-file: ${{ runner.temp }}/implementation-review.json
           codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+      - name: Run read-only implementation review with Claude Code
+        id: claude
+        if: steps.budget.outputs.runner == 'claude-code'
+        env:
+          DESIGN_MODEL: ${{ steps.budget.outputs.model }}
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.budget.outputs.token }}
+        run: bash control/scripts/run-design-claude.sh verification
       - name: Check authoritative review usage
         if: always() && steps.budget.outcome == 'success'
         run: node control/scripts/technical-design-job-worker.mjs verification-complete
       - name: Decide review outcome
         id: review_result
-        if: always() && steps.codex.outcome == 'success'
+        if: always() && (steps.codex.outcome == 'success' || steps.claude.outcome == 'success')
         working-directory: control
         env:
           EXPECTED_SHA: ${{ needs.pr.outputs.head_sha }}

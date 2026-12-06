@@ -16,6 +16,9 @@ const config: PlanningConfig = {
   backendUrl: "https://backend.example",
   promptVersion: "image-implementation-v1",
   model: "configured-model",
+  implementationRunner: "codex",
+  verificationRunner: "codex",
+  verificationModel: "configured-model",
 };
 const designId = "12345678-1234-4234-8234-123456789abc";
 const designRef = `refs/heads/agent/design-${designId}`;

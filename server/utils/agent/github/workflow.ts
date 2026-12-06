@@ -4,6 +4,9 @@ import { HandoffError } from "../http/errors";
 export const PLANNING_WORKFLOW = "implement-design.yml";
 export const TECHNICAL_PROMPT_VERSION = "image-implementation-v1";
 
+const runner = z.enum(["codex", "claude-code"]);
+type Runner = z.infer<typeof runner>;
+
 export interface PlanningConfig {
   token: string;
   repository: string;
@@ -12,6 +15,9 @@ export interface PlanningConfig {
   sourceRef: string;
   backendUrl: string;
   model: string;
+  implementationRunner: Runner;
+  verificationRunner: Runner;
+  verificationModel: string;
   promptVersion: string;
 }
 
@@ -23,6 +29,11 @@ interface RuntimePlanningConfig {
   planningSourceRef: string;
   planningBackendUrl: string;
   planningCodexModel: string;
+  implementationRunner?: string;
+  implementationModel?: string;
+  verificationRunner?: string;
+  verificationModel?: string;
+  anthropicApiKey?: string;
 }
 
 export function readPlanningConfig(
@@ -33,6 +44,8 @@ export function readPlanningConfig(
     .min(1)
     .max(200)
     .regex(/^[A-Za-z0-9_./-]+$/);
+  const model = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
+  const implementationModel = config.implementationModel || config.planningCodexModel;
   const result = z
     .object({
       token: z.string().trim().min(1),
@@ -45,7 +58,21 @@ export function readPlanningConfig(
       workflowRef: branch,
       sourceRef: branch,
       backendUrl: z.string().url(),
-      model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+      model,
+      implementationRunner: runner,
+      verificationRunner: runner,
+      verificationModel: model,
+    })
+    .superRefine((selection, context) => {
+      for (const [field, selectedRunner, selectedModel] of [
+        ["model", selection.implementationRunner, selection.model],
+        ["verificationModel", selection.verificationRunner, selection.verificationModel],
+      ] as const) {
+        if ((selectedRunner === "claude-code") !== selectedModel.startsWith("claude-") ||
+          (selectedRunner === "claude-code" && !config.anthropicApiKey?.trim())) {
+          context.addIssue({ code: "custom", path: [field], message: "Invalid runner/model configuration" });
+        }
+      }
     })
     .safeParse({
       token: config.planningGithubToken,
@@ -54,7 +81,10 @@ export function readPlanningConfig(
       workflowRef: config.planningWorkflowRef,
       sourceRef: config.planningSourceRef,
       backendUrl: config.planningBackendUrl,
-      model: config.planningCodexModel,
+      model: implementationModel,
+      implementationRunner: config.implementationRunner || "codex",
+      verificationRunner: config.verificationRunner || "codex",
+      verificationModel: config.verificationModel || config.planningCodexModel || implementationModel,
     });
   if (!result.success) {
     const environmentNames: Record<string, string> = {
@@ -64,7 +94,10 @@ export function readPlanningConfig(
       workflowRef: "NUXT_PLANNING_WORKFLOW_REF",
       sourceRef: "NUXT_PLANNING_SOURCE_REF",
       backendUrl: "NUXT_PLANNING_BACKEND_URL",
-      model: "NUXT_PLANNING_CODEX_MODEL",
+      model: config.implementationModel ? "NUXT_IMPLEMENTATION_MODEL" : "NUXT_PLANNING_CODEX_MODEL",
+      implementationRunner: "NUXT_IMPLEMENTATION_RUNNER",
+      verificationRunner: "NUXT_VERIFICATION_RUNNER",
+      verificationModel: "NUXT_VERIFICATION_MODEL",
     };
     const fields = [...new Set(result.error.issues.map(
       (issue) => environmentNames[String(issue.path[0])] ?? "planning configuration",
@@ -155,7 +188,6 @@ export async function requirePlanningPullRequest(
   }
 }
 
-// calls the github action to invoke codex
 export async function dispatchPlanningWorkflow(
   config: PlanningConfig,
   jobId: string,

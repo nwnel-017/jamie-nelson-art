@@ -55,19 +55,25 @@ fs.writeFileSync(
 );
 
 const mcp = path.resolve("scripts/design-browser-mcp.mjs");
+const args = [mcp, "--viewport-size", `${image.width}x${image.height}`, "--output-dir", path.join(temporary, "browser-evidence")];
+const tools = ["browser_navigate", "browser_snapshot", "browser_take_screenshot", "browser_click", "browser_hover", "browser_resize", "browser_close", "browser_wait_for", "browser_console_messages", "browser_network_requests", "browser_press_key", "browser_select_option"];
+const env = {
+  DESIGN_BROWSER_ASSETS: path.join(directory, "review-assets.json"),
+  DESIGN_BROWSER_CDP: "http://127.0.0.1:9222",
+  DESIGN_BROWSER_AUDIT: path.join(temporary, "browser-audit.jsonl"),
+  DESIGN_BROWSER_COMMIT: head,
+};
+fs.writeFileSync(path.join(temporary, "review-browser.json"), JSON.stringify({ args, env, tools }));
 fs.appendFileSync(
   path.join(home, "config.toml"),
   [
     "[mcp_servers.playwright]",
     'command = "node"',
-    `args = ${JSON.stringify([mcp, "--viewport-size", `${image.width}x${image.height}`, "--output-dir", path.join(temporary, "browser-evidence")])}`,
+    `args = ${JSON.stringify(args)}`,
     "required = true",
-    'enabled_tools = ["browser_navigate", "browser_snapshot", "browser_take_screenshot", "browser_click", "browser_hover", "browser_resize", "browser_close", "browser_wait_for", "browser_console_messages", "browser_network_requests", "browser_press_key", "browser_select_option"]',
+    `enabled_tools = ${JSON.stringify(tools)}`,
     "[mcp_servers.playwright.env]",
-    `DESIGN_BROWSER_ASSETS = ${JSON.stringify(path.join(directory, "review-assets.json"))}`,
-    'DESIGN_BROWSER_CDP = "http://127.0.0.1:9222"',
-    `DESIGN_BROWSER_AUDIT = ${JSON.stringify(path.join(temporary, "browser-audit.jsonl"))}`,
-    `DESIGN_BROWSER_COMMIT = ${JSON.stringify(head)}`,
+    ...Object.entries(env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`),
     "",
   ].join("\n"),
 );

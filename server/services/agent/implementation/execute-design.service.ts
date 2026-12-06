@@ -74,6 +74,9 @@ export async function executeDesignRequest(
     repositorySha,
     promptVersion: config.promptVersion,
     model: config.model,
+    implementationRunner: config.implementationRunner,
+    verificationRunner: config.verificationRunner,
+    verificationModel: config.verificationModel,
   });
   if (!created) return implementationResponse(job, request.draft.version);
   let runId: string;

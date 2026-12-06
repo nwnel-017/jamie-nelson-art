@@ -115,6 +115,7 @@ export function validateClaim(result, jobId) {
     !SHA.test(result.job.repository_sha) ||
     result.job.prompt_version !== PROMPT_VERSION ||
     !MODEL.test(result.job.model) ||
+    !["codex", "claude-code"].includes(result.job.implementation_runner ?? "codex") ||
     !result.designRequest ||
     typeof result.designRequest !== "object" ||
     Array.isArray(result.designRequest)
@@ -144,7 +145,7 @@ export async function claimJob(env = process.env, request = fetch) {
     );
     await appendFile(
       required(env, "GITHUB_OUTPUT"),
-      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\n`,
+      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\nrunner=${result.job.implementation_runner ?? "codex"}\n`,
     );
   } else {
     await appendFile(required(env, "GITHUB_OUTPUT"), "claimed=false\n");
@@ -179,9 +180,10 @@ export async function verificationAction(action, env = process.env, request = fe
     contextRunId: required(env, "CONTEXT_RUN_ID"), prNumber: Number(required(env, "PR_NUMBER")),
   }, env, request);
   if (action === "authorize") {
-    if (typeof result.token !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.token) || !MODEL.test(result.model)) throw new Error("Invalid verification authorization.");
+    if (typeof result.token !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.token) || !MODEL.test(result.model) ||
+      !["codex", "claude-code"].includes(result.runner ?? "codex")) throw new Error("Invalid verification authorization.");
     console.log(`::add-mask::${result.token}`);
-    await appendFile(required(env, "GITHUB_OUTPUT"), `token=${result.token}\nmodel=${result.model}\n`);
+    await appendFile(required(env, "GITHUB_OUTPUT"), `token=${result.token}\nmodel=${result.model}\nrunner=${result.runner ?? "codex"}\n`);
   }
 }
 

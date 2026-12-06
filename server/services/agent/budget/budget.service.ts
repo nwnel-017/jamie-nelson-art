@@ -160,8 +160,72 @@ export async function budgetResponse(
     await stopBudget(client, { p_id: id, p_owner: owner, p_reason: (!inputBound || outputCap < 16) ? "invalid_configuration" : "unsupported_provider" });
     throw budgetStop();
   }
+  const stream = body.stream === true;
+  return budgetWorkerCall(
+    client, id, owner, stage, workerScope, limit, inputBound,
+    Math.min(Number(body.max_output_tokens ?? outputCap), outputCap), stream,
+    (admittedOutput, requestId) => request(endpoint, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
+      headers: { Authorization: `Bearer ${config.aiApiKey}`, "Content-Type": "application/json", "X-Client-Request-Id": requestId },
+      body: JSON.stringify({ ...body, service_tier: "default", max_output_tokens: admittedOutput, store: false, truncation: "disabled" }),
+    }),
+    (bytes) => responsesUsage(bytes, stream, config.aiModel),
+  );
+}
+
+export function readStreamEvents(bytes: Buffer) {
+  return bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
+    const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+    if (!data || data === "[DONE]") return [];
+    const event = JSON.parse(data);
+    const name = block.split(/\r?\n/).find((line) => line.startsWith("event:"))?.slice(6).trim();
+    if (name && name !== event.type) throw new Error("Inconsistent stream event");
+    return [event];
+  });
+}
+
+function responsesUsage(bytes: Buffer, stream: boolean, model: string) {
+  let result;
+  if (stream) {
+    const events = readStreamEvents(bytes);
+    const terminals = events.filter((item) => ["response.completed", "response.incomplete", "response.failed"].includes(item.type));
+    if (terminals.length !== 1 || events.at(-1) !== terminals[0] || events.some((item) => item.type === "error")) throw new Error("Unknown stream usage");
+    const terminal = terminals[0].response;
+    if (terminals[0].type !== `response.${terminal?.status}` ||
+      events.some((item) => (item.response && item.response.id !== terminal?.id) || (item.response_id !== undefined && item.response_id !== terminal?.id)))
+      throw new Error("Inconsistent stream usage");
+    result = terminal;
+  } else result = JSON.parse(bytes.toString("utf8"));
+  const usage = result?.usage;
+  if (!result || !matchesResponseModel(model, result.model) ||
+    result.service_tier !== "default" || typeof result.id !== "string" || !result.id.trim() ||
+    !["completed", "incomplete", "failed"].includes(result.status) || !usage ||
+    ![usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.input_tokens_details?.cached_tokens].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
+    usage.input_tokens_details.cached_tokens > usage.input_tokens ||
+    (usage.output_tokens_details?.reasoning_tokens !== undefined &&
+      (!Number.isSafeInteger(usage.output_tokens_details.reasoning_tokens) || usage.output_tokens_details.reasoning_tokens < 0 || usage.output_tokens_details.reasoning_tokens > usage.output_tokens))) throw new Error("Unknown usage");
+  return {
+    input: usage.input_tokens,
+    cached: usage.input_tokens_details.cached_tokens,
+    output: usage.output_tokens,
+  };
+}
+
+export async function budgetWorkerCall(
+  client: SupabaseClient<Database>,
+  id: string,
+  owner: string,
+  stage: "analysis" | "clarification" | "implementation" | "verification",
+  workerScope: string | undefined,
+  limit: number,
+  inputBound: number,
+  requestedOutput: number,
+  stream: boolean,
+  send: (output: number, requestId: string) => Promise<Response>,
+  readUsage: (bytes: Buffer) => { input: number; cached: number; output: number },
+): Promise<Response> {
   const requestId = randomUUID();
-  const requestedOutput = Math.min(Number(body.max_output_tokens ?? outputCap), outputCap);
   const admitted = await reserveBudget(client, {
     p_id: id,
     p_owner: owner,
@@ -178,11 +242,7 @@ export async function budgetResponse(
     if (typeof admittedOutput !== "number" || !Number.isSafeInteger(admittedOutput) || admittedOutput < 16 || admittedOutput > requestedOutput) {
       throw new Error("Invalid reserved output limit");
     }
-    const upstream = await request(endpoint, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
-      headers: { Authorization: `Bearer ${config.aiApiKey}`, "Content-Type": "application/json", "X-Client-Request-Id": requestId },
-      body: JSON.stringify({ ...body, service_tier: "default", max_output_tokens: admittedOutput, store: false, truncation: "disabled" }),
-    });
+    const upstream = await send(admittedOutput, requestId);
     if (!upstream.ok || !upstream.body) throw new Error("Unknown upstream usage");
     // Buffer until EOF so terminal success cannot outrun durable settlement.
     const reader = upstream.body.getReader();
@@ -196,43 +256,17 @@ export async function budgetResponse(
       chunks.push(value);
     }
     const bytes = Buffer.concat(chunks);
-    let result;
-    if (body.stream) {
-      const events = bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
-        const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
-        if (!data || data === "[DONE]") return [];
-        const event = JSON.parse(data);
-        const name = block.split(/\r?\n/).find((line) => line.startsWith("event:"))?.slice(6).trim();
-        if (name && name !== event.type) throw new Error("Inconsistent stream event");
-        return [event];
-      });
-      const terminals = events.filter((item) => ["response.completed", "response.incomplete", "response.failed"].includes(item.type));
-      if (terminals.length !== 1 || events.at(-1) !== terminals[0] || events.some((item) => item.type === "error")) throw new Error("Unknown stream usage");
-      const terminal = terminals[0].response;
-      if (terminals[0].type !== `response.${terminal?.status}` ||
-        events.some((item) => (item.response && item.response.id !== terminal?.id) || (item.response_id !== undefined && item.response_id !== terminal?.id)))
-        throw new Error("Inconsistent stream usage");
-      result = terminal;
-    } else result = JSON.parse(bytes.toString("utf8"));
-    const usage = result?.usage;
-    if (!result || !matchesResponseModel(config.aiModel, result.model) ||
-      result.service_tier !== "default" || typeof result.id !== "string" || !result.id.trim() ||
-      !["completed", "incomplete", "failed"].includes(result.status) || !usage ||
-      ![usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.input_tokens_details?.cached_tokens].every((n) => Number.isSafeInteger(n) && n >= 0) ||
-      usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
-      usage.input_tokens_details.cached_tokens > usage.input_tokens ||
-      (usage.output_tokens_details?.reasoning_tokens !== undefined &&
-        (!Number.isSafeInteger(usage.output_tokens_details.reasoning_tokens) || usage.output_tokens_details.reasoning_tokens < 0 || usage.output_tokens_details.reasoning_tokens > usage.output_tokens))) throw new Error("Unknown usage");
+    const usage = readUsage(bytes);
     const settled = await settleBudget(client, {
       p_id: id,
       p_owner: owner,
       p_request_id: requestId,
-      p_input_tokens: usage.input_tokens,
-      p_cached_tokens: usage.input_tokens_details.cached_tokens,
-      p_output_tokens: usage.output_tokens,
+      p_input_tokens: usage.input,
+      p_cached_tokens: usage.cached,
+      p_output_tokens: usage.output,
     });
     if (settled.state !== "settled") throw new Error("Unsettled usage");
-    return new Response(bytes, { headers: { "content-type": body.stream ? "text/event-stream" : "application/json" } });
+    return new Response(bytes, { headers: { "content-type": stream ? "text/event-stream" : "application/json" } });
   } catch {
     await markBudgetUsageUncertain(client, { p_id: id, p_owner: owner, p_request_id: requestId });
     throw budgetStop();

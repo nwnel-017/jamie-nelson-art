@@ -16,8 +16,9 @@ export default defineEventHandler(async (event) => {
     const client = serverSupabaseServiceRole<Database>(event);
     // Admission itself owns overlap handling; inspection must not disturb an active call.
     const { job, owner } = await verificationBudget(client, id, run, "inspect");
+    if (job.verification_runner !== "codex") throw new HandoffError(403, "This job requires Claude Code.");
     const body = await readAgentBody(event, 16 * 1024 * 1024, "Implementation request too large.") as Record<string, unknown>;
     const config = useRuntimeConfig(event);
-    return await budgetResponse({ aiProvider: "responses", aiModel: job.model, aiApiKey: config.aiApiKey, providerBaseUrl: config.providerBaseUrl, planningInputTokenBound: config.planningInputTokenBound, aiMaxOutputTokens: config.aiMaxOutputTokens }, client, job.design_request_id, owner, "verification", body, fetch, verificationScope(run));
+    return await budgetResponse({ aiProvider: "responses", aiModel: (job.verification_model ?? job.model), aiApiKey: config.aiApiKey, providerBaseUrl: config.providerBaseUrl, planningInputTokenBound: config.planningInputTokenBound, aiMaxOutputTokens: config.aiMaxOutputTokens }, client, job.design_request_id, owner, "verification", body, fetch, verificationScope(run));
   } catch (error) { throw agentRequestError(error, "Implementation inference stopped."); }
 });

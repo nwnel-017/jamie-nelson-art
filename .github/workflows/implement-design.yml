@@ -43,6 +43,7 @@ jobs:
       claimed: ${{ steps.claim.outputs.claimed }}
       repository_sha: ${{ steps.claim.outputs.repository_sha }}
       model: ${{ steps.claim.outputs.model }}
+      runner: ${{ steps.claim.outputs.runner }}
     steps:
       - name: Check out trusted worker code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -112,6 +113,7 @@ jobs:
         id: budget
         run: node control/scripts/technical-design-job-worker.mjs authorize
       - name: Implement approved design
+        if: needs.claim.outputs.runner == 'codex'
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
         with:
           openai-api-key: ${{ steps.budget.outputs.token }}
@@ -124,6 +126,12 @@ jobs:
           model: ${{ needs.claim.outputs.model }}
           prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
           codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+      - name: Implement approved design with Claude Code
+        if: needs.claim.outputs.runner == 'claude-code'
+        env:
+          DESIGN_MODEL: ${{ needs.claim.outputs.model }}
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.budget.outputs.token }}
+        run: bash control/scripts/run-design-claude.sh implementation
       - name: Export generated patch
         if: always()
         working-directory: source

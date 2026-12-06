@@ -15,6 +15,9 @@ const config: PlanningConfig = {
   backendUrl: "https://backend.example",
   promptVersion: "image-implementation-v1",
   model: "configured-model",
+  implementationRunner: "codex",
+  verificationRunner: "codex",
+  verificationModel: "configured-model",
 };
 
 test("planning config fails closed and requires a dedicated HTTPS backend origin", () => {
@@ -42,4 +45,23 @@ test("planning config fails closed and requires a dedicated HTTPS backend origin
         error instanceof HandoffError && error.statusCode === 503,
     );
   }
+});
+
+test("implementation and verification can select different runners", () => {
+  const runtime = {
+    planningGithubToken: config.token,
+    planningRepository: config.repository,
+    planningRepositoryId: config.repositoryId,
+    planningWorkflowRef: config.workflowRef,
+    planningSourceRef: config.sourceRef,
+    planningBackendUrl: config.backendUrl,
+    planningCodexModel: config.model,
+    implementationRunner: "claude-code",
+    implementationModel: "claude-sonnet-4-6",
+    verificationModel: "review-model",
+    anthropicApiKey: "test-key",
+  };
+  assert.equal(readPlanningConfig(runtime).model, "claude-sonnet-4-6");
+  assert.equal(readPlanningConfig(runtime).verificationModel, "review-model");
+  assert.throws(() => readPlanningConfig({ ...runtime, implementationModel: "gpt-5" }));
 });
