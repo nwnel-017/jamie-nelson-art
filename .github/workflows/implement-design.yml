@@ -49,16 +49,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Claim one generation attempt and retrieve approved draft
-        id: claim
-        run: node scripts/technical-design-job-worker.mjs claim
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-          cache: npm
-      - name: Install image validation dependencies
-        if: steps.claim.outputs.claimed == 'true'
-        run: npm ci --omit=dev --ignore-scripts
+      - name: Claim one generation attempt and retrieve approved draft
+        id: claim
+        run: node scripts/technical-design-job-worker.mjs claim
       - name: Download and validate approved image
         if: steps.claim.outputs.claimed == 'true'
         env:
@@ -80,11 +76,10 @@ jobs:
   implement:
     needs: claim
     if: needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    outputs:
-      base_sha: ${{ steps.base.outputs.sha }}
+    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Check out trusted execution prompt
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -92,25 +87,10 @@ jobs:
           ref: ${{ github.sha }}
           path: control
           persist-credentials: false
-      - name: Resolve the current feature branch base
-        id: base
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DESIGN_ID: ${{ inputs.design_id }}
-          DEFAULT_BRANCH: ${{ inputs.base_branch }}
-        run: |
-          [[ "$DESIGN_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
-          branch="agent/design-${DESIGN_ID}"
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$branch" --jq ".[] | select(.ref == \"refs/heads/$branch\") | .object.sha" 2>/dev/null || true)
-          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEFAULT_BRANCH" --jq .sha)
-          fi
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Check out selected execution base
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ steps.base.outputs.sha }}
+          ref: ${{ needs.claim.outputs.repository_sha }}
           path: source
           persist-credentials: false
           submodules: false
@@ -120,16 +100,23 @@ jobs:
         with:
           name: technical-design-input-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
       - name: Build execution prompt
         env:
           DESIGN_ID: ${{ inputs.design_id }}
-          TECHNICAL_EXECUTION_PROMPT_FILE: ${{ github.workspace }}/control/server/utils/agent/prompts/execute-technical-instructions.ts
         run: |
           node control/scripts/prepare-design-execution.mjs
+      - name: Authorize scoped implementation spending
+        id: budget
+        run: node control/scripts/technical-design-job-worker.mjs authorize
       - name: Implement approved design
         uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
         with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          openai-api-key: ${{ steps.budget.outputs.token }}
+          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/responses
+          codex-version: "0.169.0"
           working-directory: ${{ github.workspace }}/source
           codex-home: ${{ runner.temp }}/technical-design-job/executor-home
           sandbox: workspace-write
@@ -138,16 +125,17 @@ jobs:
           prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
           codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
       - name: Export generated patch
+        if: always()
         working-directory: source
         run: |
-          git add --intent-to-add --all
-          git diff --binary --no-ext-diff > "$RUNNER_TEMP/technical-design-job/changes.patch"
+          node ../control/scripts/export-design-patch.mjs "${{ needs.claim.outputs.repository_sha }}" "$RUNNER_TEMP/technical-design-job/changes.patch"
       - name: Transfer patch to isolated publisher
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: technical-design-patch-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job/changes.patch
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
 
   # Validate the patch, push the design branch, and open or update its PR.
@@ -158,8 +146,10 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: write
-      statuses: write
+      id-token: write
+    outputs:
+      pr_number: ${{ steps.pr.outputs.pr_number }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
     defaults:
       run:
         working-directory: source
@@ -174,7 +164,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           path: source
-          ref: ${{ needs.implement.outputs.base_sha }}
+          ref: ${{ needs.claim.outputs.repository_sha }}
           persist-credentials: true
           token: ${{ github.token }}
       - name: Download generated patch
@@ -182,50 +172,27 @@ jobs:
         with:
           name: technical-design-patch-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job
-      - name: Create feature branch and commit changes
-        env:
-          JOB_ID: ${{ inputs.job_id }}
-          DESIGN_ID: ${{ inputs.design_id }}
-        run: |
-          [[ "$DESIGN_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
-          node ../control/scripts/validate-design-patch.mjs "$RUNNER_TEMP/technical-design-job/changes.patch"
-          test -n "$(git status --porcelain)"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -C "agent/design-${DESIGN_ID}"
-          git add -A
-          git commit -m "Implement technical design ${JOB_ID}"
-          git push --set-upstream origin "agent/design-${DESIGN_ID}"
+      - name: Check persisted implementation budget before publication
+        working-directory: control
+        run: node scripts/technical-design-job-worker.mjs review-dispatch
       - name: Open pull request
+        id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_ID: ${{ inputs.job_id }}
           DESIGN_ID: ${{ inputs.design_id }}
           BASE_BRANCH: ${{ inputs.base_branch }}
-          WORKFLOW_REF: ${{ github.ref_name }}
-        run: |
-          branch="agent/design-${DESIGN_ID}"
-          existing=$(gh pr list --base "$BASE_BRANCH" --head "$branch" --json number --jq '.[0].number // empty')
-          if [[ -n "$existing" ]]; then
-            gh pr edit "$existing" --title "Update design ${DESIGN_ID}" --body "Updated by technical design job ${JOB_ID}. Please review the latest changes."
-            pr_number="$existing"
-          else
-            gh pr create --base "$BASE_BRANCH" --head "$branch" --title "Design ${DESIGN_ID}" --body "Automated implementation from technical design job ${JOB_ID}. Please review before merging."
-            pr_number=$(gh pr list --base "$BASE_BRANCH" --head "$branch" --json number --jq '.[0].number')
-          fi
-          head_sha=$(git rev-parse HEAD)
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$head_sha" -f state=pending -f context=design-verification -f description="Awaiting design verification"
-          gh workflow run verify-design-pr.yml --ref "$WORKFLOW_REF" \
-            -f pr_number="$pr_number" -f design_id="$DESIGN_ID" -f context_run_id="$GITHUB_RUN_ID" -f expected_head_sha="$head_sha" -f repair_count=0 -f job_id="$JOB_ID"
+          BASE_SHA: ${{ needs.claim.outputs.repository_sha }}
+        run: node ../control/scripts/publish-design.mjs
 
-  # Record the implementation handoff outcome; verified status is a separate follow-up.
+  # Settle implementation before verification can spend from the same budget.
   report:
-    needs: [claim, implement]
+    needs: [claim, implement, publish]
     if: always() && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+      actions: write
     steps:
       - name: Check out trusted reporting code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -233,7 +200,18 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Save the implementation outcome through the backend
-        if: always()
         env:
-          TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.implement.result }}
+          TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.publish.result }}
         run: node scripts/technical-design-job-worker.mjs result
+      - name: Dispatch one Design verification pass
+        if: needs.publish.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_ID: ${{ inputs.design_id }}
+          PR_NUMBER: ${{ needs.publish.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.publish.outputs.head_sha }}
+          WORKFLOW_REF: ${{ github.ref_name }}
+        run: |
+          gh workflow run verify-design-pr.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
+            -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" -f context_run_id="$GITHUB_RUN_ID" \
+            -f expected_head_sha="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"

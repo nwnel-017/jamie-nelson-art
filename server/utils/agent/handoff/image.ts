@@ -5,13 +5,13 @@ import { isIP, type LookupFunction } from "node:net";
 import ipaddr from "ipaddr.js";
 import { Agent, request, type Dispatcher } from "undici";
 import sharp from "sharp";
-import { HandoffError } from "../errors";
+import { HandoffError } from "../http/errors";
 import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
-  type HandoffImage,
-} from "./validation";
+} from "./image-limits";
+import type { HandoffImage } from "./validation";
 
 export function validateExportUrl(value: string, allowedHosts: string[]): URL {
   let url: URL;

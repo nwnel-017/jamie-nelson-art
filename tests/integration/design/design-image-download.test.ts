@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import { MockAgent } from "undici";
 import { beforeAll, test } from "vitest";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import {
   createPublicLookup,
   downloadImage,
   readImageBytes,
   validatePng,
 } from "../../../server/utils/agent/handoff/image";
-import { MAX_IMAGE_BYTES } from "../../../server/utils/agent/handoff/validation";
+import { MAX_IMAGE_BYTES } from "../../../server/utils/agent/handoff/image-limits";
 
 let png: Buffer;
 

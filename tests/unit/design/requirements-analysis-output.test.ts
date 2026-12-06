@@ -1,8 +1,7 @@
-import { VerificationAgent } from "../../../server/utils/agent/verification-agent";
-import { HandoffError } from "../../../server/utils/agent/errors";
+import { VerificationAgent } from "../../../server/utils/agent/requirements/verification-agent";
+import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { AiModelAdapter } from "../../../server/utils/agent/ai-model";
 
 test("verification rejects model output with executable fields or forged readiness", async () => {
   const result = {
@@ -28,9 +27,9 @@ test("verification rejects model output with executable fields or forged readine
       },
     },
   ]) {
-    const agent = new VerificationAgent(
-      new AiModelAdapter(async () => JSON.stringify(output)),
-    );
+    const agent = new VerificationAgent({
+      generate: async () => ({ text: JSON.stringify(output) }),
+    });
     await assert.rejects(
       agent.run({
         instructions: "Update the gallery.",

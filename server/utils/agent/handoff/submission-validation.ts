@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { HandoffError } from "../errors";
+import { HandoffError } from "../http/errors";
 import { parseHandoff, validateInstructions } from "./validation";
-import { verifyDesign, type CanvaVerifiers } from "../canva";
+import { verifyDesign, type CanvaVerifiers } from "../canva/canva";
 import { downloadImage, validatePng } from "./image";
 import type { DesignDraft, DraftAnswer } from "../design-request";
 
@@ -61,7 +61,7 @@ export async function validateGatherRequirements(
   return { ...handoff, submissionId: submission_id };
 }
 
-export type ValidatedHandoff = Awaited<ReturnType<typeof validateAgentHandoff>>;
+export type GatherSubmission = Awaited<ReturnType<typeof validateGatherRequirements>>;
 
 const clarificationSubmissionSchema = z
   .object({

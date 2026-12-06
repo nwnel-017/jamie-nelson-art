@@ -1,10 +1,9 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import {
-  notifyDesignResult,
-  notifyPreviewStatus,
-} from "../../../scripts/notify-design-result.mjs";
+import { notifyDesignResult } from "../../../scripts/notify-design-result.mjs";
+
 const job = "12345678-1234-4234-8234-123456789abc";
+const sha = "a".repeat(40);
 const env = {
   GITHUB_REPOSITORY: "owner/repo",
   GH_TOKEN: "token",
@@ -15,9 +14,8 @@ const env = {
   ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example/token",
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: "test-identity",
 };
-const run = {
+const implementation = {
   id: 12,
-  head_sha: "b".repeat(40),
   run_attempt: 1,
   event: "workflow_dispatch",
   status: "completed",
@@ -26,274 +24,124 @@ const run = {
   display_title: `Technical design job ${job}`,
   conclusion: "failure",
 };
-const json = (value) => new Response(JSON.stringify(value));
-function createTransport(jobs, routes = {}) {
+const verification = {
+  ...implementation,
+  id: 13,
+  path: ".github/workflows/verify-design-pr.yml",
+  display_title: `Verify design PR #17 job ${job}`,
+  conclusion: "success",
+};
+const published = { published_pr_number: 17, published_head_sha: sha };
+const passed = {
+  context: "design-verification",
+  state: "success",
+  target_url: "https://github.com/owner/repo/actions/runs/13",
+};
+
+function transport(jobState = {}, statuses = [passed]) {
   const emails = [];
-  let resultEmail = null;
-  let sentAt = null;
+  let saved = null;
+  let sent = null;
 
   const request = async (url, options) => {
     const { origin, pathname } = new URL(url);
+    if (origin === "https://oidc.example")
+      return Response.json({ value: "signed-notification-token" });
+    if (origin === "https://backend.example") {
+      assert.equal(pathname, `/api/agent/technical-jobs/${job}/email`);
+      const body = JSON.parse(options.body);
+      if (body.action === "save") saved ??= body.email;
+      if (body.action === "sent") sent = "2026-12-04T00:00:00Z";
+      return Response.json({
+        github_run_id: "12",
+        status: "failed",
+        result_email: saved,
+        email_sent_at: sent,
+        ...jobState,
+      });
+    }
     if (origin === "https://api.resend.com") {
       emails.push(JSON.parse(options.body));
-      return json({ id: "sent" });
+      return Response.json({ id: "sent" });
     }
-
-    const path = pathname.replace("/repos/owner/repo/", "");
-    if (origin === "https://oidc.example")
-      return json({ value: "signed-notification-token" });
-    if (origin === "https://backend.example") {
-      const body = JSON.parse(options.body);
-      if (body.action === "save" && !resultEmail) resultEmail = body.email;
-      if (body.action === "sent") sentAt = "2026-11-19T00:00:00Z";
-      return json({ result_email: resultEmail, email_sent_at: sentAt });
-    }
-    if (path === "actions/runs") return json({ workflow_runs: [] });
-    if (path.endsWith("/jobs")) return json({ jobs });
-
-    const response = routes[path];
-    if (response !== undefined)
-      return json(typeof response === "function" ? response() : response);
-    throw new Error(`Unexpected request ${url}`);
+    assert.equal(origin, "https://api.github.com");
+    assert.equal(pathname, `/repos/owner/repo/commits/${sha}/statuses`);
+    return Response.json(statuses);
   };
 
   return { emails, request };
 }
 
-test("planning, execution, publication and cancellation failures email the admin without a PR", async () => {
-  for (const name of ["claim", "plan", "implement", "publish"]) {
-    const { emails, request } = createTransport([
-      { name, conclusion: "failure", steps: [] },
-    ]);
-    assert.equal(await notifyDesignResult(run, env, request), "sent");
-    assert.match(emails[0].text, /contact the developer/);
-  }
-  const { emails, request } = createTransport([]);
-  await notifyDesignResult({ ...run, conclusion: "cancelled" }, env, request);
-  assert.equal(emails.length, 1);
-});
-test("successful handoff to verification sends no premature outcome", async () => {
-  const { emails, request } = createTransport([
-    {
-      name: "publish",
-      conclusion: "success",
-      steps: [{ name: "Open pull request", conclusion: "success" }],
-    },
-  ]);
-  assert.equal(
-    await notifyDesignResult({ ...run, conclusion: "success" }, env, request),
-    null,
-  );
-  assert.equal(emails.length, 0);
-});
-
-const sha = "a".repeat(40);
-const verification = {
-  ...run,
-  path: ".github/workflows/verify-design-pr.yml",
-  display_title: `Verify design PR #17 (repair 2) job ${job}`,
-  conclusion: "success",
-};
-function verifiedTransport({
-  repaired = false,
-  ready = true,
-  preview = "success",
-  stale = false,
-} = {}) {
-  let previewRequests = 0;
-  const jobs = [
-    { name: "ready", conclusion: ready ? "success" : "skipped" },
-    {
-      name: "publish-repair",
-      conclusion: repaired ? "success" : "skipped",
-      steps: repaired
-        ? [
-            {
-              name: "Publish repair and queue another verification run",
-              conclusion: "success",
-            },
-          ]
-        : [],
-    },
-  ];
-  const previewStatus = () => {
-    previewRequests++;
-    const state =
-      preview === "eventual"
-        ? previewRequests === 1
-          ? "pending"
-          : "success"
-        : preview;
-    return [{ state, environment_url: "https://site-preview.vercel.app" }];
-  };
-
-  return createTransport(jobs, {
-    "pulls/17": { state: "open", head: { sha, ref: `agent/design-${job}` } },
-    [`commits/${sha}/statuses`]: [
-      {
-        context: "design-verification",
-        state: "success",
-        target_url: `https://github.com/owner/repo/actions/runs/${stale ? 11 : 12}`,
-      },
-    ],
-    deployments: [{ id: 1, sha, environment: "Preview" }],
-    "deployments/1/statuses": previewStatus,
-  });
-}
-
-test("verified results wait for the matching preview and send approval links", async () => {
-  const { emails, request } = verifiedTransport({ preview: "eventual" });
-  await notifyDesignResult(verification, env, request, async () => {});
-  assert.equal(emails.length, 1);
+test("a verified commit sends the saved PR link without querying a preview", async () => {
+  const { emails, request } = transport(published);
+  assert.equal(await notifyDesignResult(verification, env, request), "sent");
   assert.match(emails[0].text, /ready for approval/);
-  assert.match(emails[0].text, /https:\/\/site-preview.vercel.app/);
+  assert.match(emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
 });
-test("terminal verification and unavailable preview outcomes send failure; repair handoff sends nothing", async () => {
-  for (const options of [{ ready: false }, { preview: "failure" }]) {
-    const { emails, request } = verifiedTransport(options);
-    await notifyDesignResult(verification, env, request, async () => {});
-    assert.equal(emails.length, 1);
-    assert.match(emails[0].text, /contact the developer/);
-  }
-  const { emails, request } = verifiedTransport({
-    repaired: true,
-    ready: false,
-  });
-  assert.equal(await notifyDesignResult(verification, env, request), null);
-  assert.equal(emails.length, 0);
-});
-test("untrusted workflow events and stale verification cannot send a ready email", async () => {
-  for (const changes of [
-    { head_branch: "other" },
-    { event: "pull_request" },
-    { path: ".github/workflows/other.yml" },
+
+test("the implementation handoff and duplicate claims send no premature outcome", async () => {
+  for (const jobState of [
+    { ...published, status: "completed" },
+    { github_run_id: "99" },
   ]) {
-    assert.equal(
-      await notifyDesignResult({ ...verification, ...changes }, env, () => {
-        throw new Error("Must not call");
-      }),
-      null,
-    );
+    const { request } = transport(jobState);
+    assert.equal(await notifyDesignResult({ ...implementation, conclusion: "success" }, env, request), null);
   }
-  const { emails, request } = verifiedTransport({ stale: true });
-  await notifyDesignResult(verification, env, request, async () => {});
+});
+
+test("a failure before publication includes the request reference", async () => {
+  const { emails, request } = transport();
+  await notifyDesignResult(implementation, env, request);
+  assert.match(emails[0].text, /contact the developer/i);
+  assert.match(emails[0].text, new RegExp(job));
+});
+
+test("failed or missing verification and failed dispatch include the published PR", async () => {
+  for (const run of [verification, { ...verification, conclusion: "cancelled" }, implementation]) {
+    const { emails, request } = transport({ ...published, status: "completed" }, [{ ...passed, target_url: "https://github.com/owner/repo/actions/runs/74" }]);
+    await notifyDesignResult(run, env, request);
+    assert.match(emails[0].text, /contact the developer/i);
+    assert.match(emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
+  }
+});
+
+test("an untrusted event or a verifier for a different PR sends nothing", async () => {
+  for (const changes of [{ head_branch: "other" }, { run_attempt: 2 }, { path: ".github/workflows/other.yml" }]) {
+    assert.equal(await notifyDesignResult({ ...verification, ...changes }, env, () => {
+      throw new Error("Unexpected request");
+    }), null);
+  }
+  const { emails, request } = transport(published);
+  await notifyDesignResult({ ...verification, display_title: `Verify design PR #18 job ${job}` }, env, request);
   assert.equal(emails.length, 0);
 });
 
-test("an unclaimed duplicate planning dispatch does not send a failure email", async () => {
-  const { emails, request } = createTransport([
-    {
-      name: "claim",
-      conclusion: "success",
-      steps: [
-        {
-          name: "Transfer approved context to isolated implementation job",
-          conclusion: "skipped",
-        },
-      ],
-    },
-    { name: "plan", conclusion: "skipped", steps: [] },
-  ]);
-  assert.equal(
-    await notifyDesignResult({ ...run, conclusion: "success" }, env, request),
-    null,
-  );
-  assert.equal(emails.length, 0);
-});
-
-test("a retry after successful notification does not reevaluate the PR or send a contradictory email", async () => {
-  const { emails, request } = verifiedTransport();
-  await notifyDesignResult(verification, env, request, async () => {});
-  await notifyDesignResult(
-    verification,
-    env,
-    async (url, options) => {
-      if (String(url).includes("/pulls/")) throw new Error("PR was merged");
-      return request(url, options);
-    },
-    async () => {},
-  );
-  assert.equal(emails.length, 1);
-  assert.match(emails[0].text, /ready for approval/);
-});
-test("unreadable workflow outcomes remain retryable without selecting failure", async () => {
-  const { emails, request } = createTransport([]);
-  await assert.rejects(
-    notifyDesignResult(run, env, async (url, options) => {
-      if (String(url).includes("/jobs?"))
-        return new Response("{}", { status: 503 });
-      return request(url, options);
-    }),
-    /HTTP 503/,
-  );
-  assert.equal(emails.length, 0);
-});
-test("a cancelled run with a successor sends no premature failure", async () => {
-  const { emails, request } = createTransport([]);
-  await notifyDesignResult(
-    { ...run, conclusion: "cancelled" },
-    env,
-    async (url, options) => {
-      if (String(url).includes("/actions/runs?"))
-        return json({ workflow_runs: [{ ...verification, id: 13 }] });
-      return request(url, options);
-    },
-  );
-  assert.equal(emails.length, 0);
-});
-test("a failed email send retries the recorded outcome with unchanged content", async () => {
-  const { emails, request } = verifiedTransport();
-  let failSend = true;
-  const transport = async (url, options) => {
-    if (String(url).includes("api.resend.com") && failSend)
+test("duplicate completion and a transient mail failure reuse the stored result", async () => {
+  const { emails, request } = transport(published);
+  let failDelivery = true;
+  const deliver = (url, options) => {
+    if (failDelivery && String(url).includes("api.resend.com"))
       return new Response("{}", { status: 503 });
-    if (String(url).includes("/pulls/") && !failSend)
-      throw new Error("PR changed");
     return request(url, options);
   };
-  await assert.rejects(
-    notifyDesignResult(verification, env, transport, async () => {}),
-    /HTTP 503/,
-  );
-  failSend = false;
-  await notifyDesignResult(verification, env, transport, async () => {});
+  await assert.rejects(notifyDesignResult(verification, env, deliver, async () => {}), /HTTP 503/);
+  failDelivery = false;
+  const retry = (url, options) => {
+    if (String(url).includes("api.github.com")) throw new Error("Do not re-evaluate a saved outcome");
+    return deliver(url, options);
+  };
+  await notifyDesignResult(verification, env, retry);
+  await notifyDesignResult(verification, env, retry);
   assert.equal(emails.length, 1);
   assert.match(emails[0].text, /ready for approval/);
 });
 
-test("a preview status cannot select failure while verification is still active", async () => {
-  const { emails, request } = verifiedTransport({ ready: false });
-  const result = await notifyPreviewStatus(
-    { context: "Vercel", sha },
-    env,
-    async (url, options) => {
-      if (String(url).endsWith("/actions/runs/12"))
-        return json({ ...verification, status: "in_progress" });
-      return request(url, options);
-    },
-  );
-  assert.equal(result, null);
+test("GitHub read failure leaves the outcome retryable", async () => {
+  const { emails, request } = transport(published);
+  await assert.rejects(notifyDesignResult(verification, env, (url, options) => {
+    if (String(url).includes("api.github.com"))
+      return new Response("{}", { status: 503 });
+    return request(url, options);
+  }), /HTTP 503/);
   assert.equal(emails.length, 0);
-});
-
-test("temporary PR and preview API errors leave notification retryable without saving failure", async () => {
-  for (const path of ["/pulls/17", "/deployments?"]) {
-    const { emails, request } = verifiedTransport();
-    let saved = false;
-    await assert.rejects(
-      notifyDesignResult(verification, env, async (url, options) => {
-        if (String(url).includes(path))
-          return new Response("{}", { status: 503 });
-        if (
-          String(url).startsWith(env.TECHNICAL_JOBS_BACKEND_URL) &&
-          JSON.parse(options.body).action === "save"
-        )
-          saved = true;
-        return request(url, options);
-      }),
-      /HTTP 503/,
-    );
-    assert.equal(saved, false);
-    assert.equal(emails.length, 0);
-  }
 });

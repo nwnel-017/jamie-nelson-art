@@ -5,7 +5,6 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadContext, prepareImage } from "./design-context.mjs";
 
 const PROMPT_VERSION = "image-implementation-v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -156,12 +155,41 @@ export async function claimJob(env = process.env, request = fetch) {
 export async function prepareContext(env = process.env) {
   if (env.GITHUB_RUN_ATTEMPT !== "1") throw new Error("Only the first workflow attempt may prepare context.");
   const context = workerContext(env);
+  const { loadContext, prepareImage } = await import("./design-context.mjs");
   const input = await loadContext(context.directory, env.DESIGN_ID);
   if (!validateClaim(input, context.jobId)) throw new Error("Job was not claimed.");
   await prepareImage(context.directory, input);
 }
 
-// Completion remains a workflow handoff outcome, not verified PR progress.
+export async function authorizeBudget(env = process.env, request = fetch) {
+  const context = workerContext(env);
+  const { token } = await backendPost(context, "budget", { action: "authorize" }, env, request);
+  if (typeof token !== "string" || !/^[A-Za-z0-9_.-]+$/.test(token)) throw new Error("Invalid spending authorization.");
+  console.log(`::add-mask::${token}`);
+  await appendFile(required(env, "GITHUB_OUTPUT"), `token=${token}\n`);
+}
+
+export async function completeBudget(env = process.env, request = fetch) {
+  await backendPost(workerContext(env), "budget", { action: "complete" }, env, request);
+}
+
+export async function verificationAction(action, env = process.env, request = fetch) {
+  const result = await backendPost(workerContext(env), "verification-budget", {
+    action, head: required(env, "EXPECTED_SHA"),
+    contextRunId: required(env, "CONTEXT_RUN_ID"), prNumber: Number(required(env, "PR_NUMBER")),
+  }, env, request);
+  if (action === "authorize") {
+    if (typeof result.token !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.token) || !MODEL.test(result.model)) throw new Error("Invalid verification authorization.");
+    console.log(`::add-mask::${result.token}`);
+    await appendFile(required(env, "GITHUB_OUTPUT"), `token=${result.token}\nmodel=${result.model}\n`);
+  }
+}
+
+export async function recordPublication({ prNumber, head }, env = process.env, request = fetch) {
+  await backendPost(workerContext(env), "result", { status: "published", prNumber, head }, env, request);
+}
+
+// Completion remains an implementation handoff outcome.
 export async function reportResult(env = process.env, request = fetch) {
   const context = workerContext(env);
   await backendPost(context, "result", {
@@ -177,6 +205,11 @@ if (
     claim: claimJob,
     prepare: prepareContext,
     result: reportResult,
+    authorize: authorizeBudget,
+    complete: completeBudget,
+    "verification-authorize": () => verificationAction("authorize"),
+    "verification-complete": () => verificationAction("complete"),
+    "review-dispatch": () => backendPost(workerContext(process.env), "budget", { action: "dispatch" }, process.env, fetch),
   };
   const command = commands[process.argv[2]];
   if (!command) throw new Error("Expected claim, prepare, or result.");

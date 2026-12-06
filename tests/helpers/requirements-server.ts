@@ -3,15 +3,26 @@ import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import * as h3 from "h3";
-import { client, owner, setResponses } from "./requirements-boundaries";
-import { getCanvaVerifiers } from "../../server/utils/agent/canva";
+import { client, owner, setResponses, fakeCompletion } from "./requirements-boundaries";
+import { getCanvaVerifiers } from "../../server/utils/agent/canva/canva";
 
-export async function startRequirementsServer(output: string) {
+export async function startRequirementsServer(
+  output: string,
+  { provider = "chat-completions", allowance = "2000000" } = {},
+) {
+  const previousAllowance = process.env.AI_DESIGN_BUDGET_TOKENS;
+  process.env.AI_DESIGN_BUDGET_TOKENS = allowance;
   setResponses([]);
   const dispatches: Array<{ ref: string; inputs: Record<string, string> }> = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
+    if (url === "https://api.openai.com/v1/chat/completions" && provider === "chat-completions")
+      return fakeCompletion();
+    if (new URL(url).hostname === "api.openai.com")
+      throw new Error(`Unexpected OpenAI request: ${url}`);
+    if (url.startsWith("https://api.github.com/repos/test/portfolio/git/ref/heads/agent/design-"))
+      return new Response(null, { status: 404 });
     if (url === "https://api.github.com/repos/test/portfolio/commits/master")
       return Response.json({ sha: "a".repeat(40) });
     if (
@@ -35,7 +46,12 @@ export async function startRequirementsServer(output: string) {
       canvaAppId: "requirements-e2e",
       canvaAllowedUserIds: owner,
       canvaExportHosts: "export-download.canva.com",
-      maxAnalyzeAttempts: 4,
+      aiProvider: provider,
+      aiModel: "gpt-4.1-2025-04-14",
+      aiApiKey: "fake-only",
+      aiInputTokenBound: 1050000,
+      aiMaxOutputTokens: 8192,
+      providerBaseUrl: "https://api.openai.com/v1",
       planningGithubToken: "test-token",
       planningRepository: "test/portfolio",
       planningRepositoryId: "123",
@@ -43,6 +59,7 @@ export async function startRequirementsServer(output: string) {
       planningSourceRef: "master",
       planningBackendUrl: "https://portfolio.example",
       planningCodexModel: "test-model",
+      planningInputTokenBound: 1050000,
     }),
   });
   const verifiers = getCanvaVerifiers("requirements-e2e");
@@ -105,6 +122,8 @@ export async function startRequirementsServer(output: string) {
     dispatches,
     async close() {
       globalThis.fetch = originalFetch;
+      if (previousAllowance === undefined) delete process.env.AI_DESIGN_BUDGET_TOKENS;
+      else process.env.AI_DESIGN_BUDGET_TOKENS = previousAllowance;
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

@@ -1,8 +1,20 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from '../server/utils/agent/handoff/image-limits.ts';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const designImagesPath = '/storage/v1/object/public/website_designs/';
+const pngHeader = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+const pngEnd = Buffer.from('0000000049454e44ae426082', 'hex');
+
+function designImageUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+      !url.pathname.startsWith(designImagesPath)) throw new Error('Invalid approved image URL');
+  return url;
+}
+
 export function validateContext(value, designId) {
   const request = value?.designRequest;
   if (!request || !uuid.test(request.id) || (designId && request.id !== designId) ||
@@ -10,9 +22,7 @@ export function validateContext(value, designId) {
       !Array.isArray(request.requirements) || !request.requirements.length ||
       !request.requirements.every(item => typeof item === 'string' && item.trim()) ||
       !Array.isArray(request.answers) || !Array.isArray(request.change_options)) throw new Error('Invalid approved design context');
-  const url = new URL(request.design_image);
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-      !url.pathname.startsWith('/storage/v1/object/public/website_designs/')) throw new Error('Invalid approved image URL');
+  designImageUrl(request.design_image);
   return value;
 }
 export async function loadContext(directory, designId) {
@@ -20,22 +30,35 @@ export async function loadContext(directory, designId) {
   if (bytes.length > 2 * 1024 * 1024) throw new Error('Approved context is too large');
   return validateContext(JSON.parse(bytes), designId);
 }
-export async function prepareImage(directory, context, request = fetch) {
-  const response = await request(context.designRequest.design_image, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+async function downloadImage(url, request) {
+  const response = await request(url.href, { redirect: 'error', signal: AbortSignal.timeout(30000) });
   if (!response.ok || !response.body) throw new Error('Could not download approved image');
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.length;
-    if (size > 20 * 1024 * 1024) throw new Error('Approved image is too large');
+    if (size > MAX_IMAGE_BYTES) throw new Error('Approved image is too large');
     chunks.push(chunk);
   }
-  const bytes = Buffer.concat(chunks);
-  const { default: sharp } = await import('sharp');
-  const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
-  if (metadata.format !== 'png' || !metadata.width || !metadata.height) throw new Error('Approved image must be PNG');
-  await sharp(bytes, { limitInputPixels: 40_000_000 }).raw().toBuffer();
-  const image = { sha256: createHash('sha256').update(bytes).digest('hex'), width: metadata.width, height: metadata.height };
+  return Buffer.concat(chunks, size);
+}
+
+export async function prepareImage(directory, context, request = fetch) {
+  const url = designImageUrl(context.designRequest.design_image);
+  const object = url.pathname.slice(designImagesPath.length);
+  if (url.origin !== context.storageOrigin || !object.endsWith('.png') || !uuid.test(object.slice(0, -4)))
+    throw new Error('Invalid approved image URL');
+
+  // Intake already decodes the PNG before uploading it to this write-restricted bucket.
+  const bytes = await downloadImage(url, request);
+  if (bytes.length < 45 || !bytes.subarray(0, pngHeader.length).equals(pngHeader) ||
+      !bytes.subarray(-pngEnd.length).equals(pngEnd)) throw new Error('Approved image must be PNG');
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (!width || !height || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION || width * height > MAX_IMAGE_PIXELS)
+    throw new Error('Invalid approved image dimensions');
+
+  const image = { sha256: createHash('sha256').update(bytes).digest('hex'), width, height };
   await writeFile(join(directory, 'design.png'), bytes);
   await writeFile(join(directory, 'image.json'), JSON.stringify(image));
   return image;
