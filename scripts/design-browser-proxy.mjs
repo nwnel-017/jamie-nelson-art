@@ -1,4 +1,4 @@
-// Fixed ports only: the app and fixture API.
+// Expose the isolated preview and fixture API to the runner through fixed ports.
 import { createServer, connect } from 'node:net';
 for (const port of [3010, 54399]) {
   createServer(client => {
