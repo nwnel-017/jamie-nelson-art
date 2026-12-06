@@ -148,7 +148,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-      - name: Install trusted browser tools
+      - name: Install trusted review dependencies
         working-directory: control
         run: |
           npm ci
@@ -157,25 +157,20 @@ jobs:
           docker build --file control/scripts/design-browser.Dockerfile \
             --build-context fixtures=control/tests/helpers \
             --tag design-review-app source
-      - name: Build trusted browser image
-        run: docker build --file control/scripts/design-browser-tools.Dockerfile --tag design-review-browser control
       - name: Start isolated fixture app
         run: |
           docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated design-review
           docker run --detach --name design-review-app --network design-review \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=256m design-review-app
-          docker run --detach --name design-review-browser --network container:design-review-app \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=512m design-review-browser
           docker run --detach --name design-review-proxy --network bridge \
             --read-only --cap-drop ALL --security-opt no-new-privileges --user node \
-            --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 --publish 127.0.0.1:9222:9222 \
+            --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 \
             public.ecr.aws/docker/library/node:22-bookworm-slim \
             node --input-type=module -e "$(cat control/scripts/design-browser-proxy.mjs)"
           docker network connect design-review design-review-proxy
           for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:3010/artworks/gallery > /dev/null && curl --fail --silent http://127.0.0.1:9222/json/version > /dev/null; then exit 0; fi
+            if curl --fail --silent http://127.0.0.1:3010/artworks/gallery > /dev/null; then exit 0; fi
             sleep 1
           done
           docker logs design-review-app
@@ -218,9 +213,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: design-inspection-${{ needs.checks.outputs.head_sha }}-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/inspection-report.md
-            ${{ runner.temp }}/browser-evidence
+          path: ${{ runner.temp }}/inspection-report.md
           if-no-files-found: warn
           retention-days: 30
       - name: Save review outcome for repair job
@@ -427,4 +420,4 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
           HEAD_SHA: ${{ needs.checks.outputs.head_sha }}
         run: |
-          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "Design inspection for commit $HEAD_SHA: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . See the inspection report and optional browser screenshots in the run artifacts. A failed or incomplete review is not a passing visual verification."
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "Design inspection for commit $HEAD_SHA: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . See the inspection report in the run artifacts. A failed or incomplete review is not a passing visual verification."

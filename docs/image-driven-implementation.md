@@ -41,8 +41,8 @@ Implementation of the agreed design flow. Canonical spec: [issue #28](https://gi
 - Simplify workflow dependencies and remove unused technical-output schemas and validation.
 - Make only lifecycle/storage/API changes necessary to remove technical planning; preserve existing duplicate-approval protections and user-facing status behavior.
 - Defer accurate progress, completion semantics, PR links, and restart controls to issue #27. Existing status may report completion before verification finishes.
-- Give the reviewer Playwright MCP browser tools to inspect the fixture-backed local app at the reference size and at a phone width.
-- Attach the reference image to review and require browser inspection. Retain its inspection report and optional screenshots for human review.
+- Ask the reviewer to use Computer Use to inspect the fixture-backed local app at the reference size and at a phone width.
+- Attach the reference image to review and require browser inspection. Retain its inspection report for human review.
 - Tie verification to the exact current commit; an updated PR must be verified again.
 - Update focused tests for image delivery/failure, approved scope, direct implementation handoff, repairs, and rendered verification.
 - Run relevant tests, lint, typecheck, and production build before opening a PR.
@@ -65,8 +65,8 @@ Implementation of the agreed design flow. Canonical spec: [issue #28](https://gi
 
 - The implementation workflow is `implement-design.yml`; dispatch, OIDC, and run validation use that filename. Backend job names remain unchanged.
 - Approved context is uploaded by the isolated claim job, retained for 30 days, and passed by originating run ID through repairs. Expired or missing context fails closed.
-- Generated app code builds and runs inside a container without host mounts or reviewer credentials, on an internal network with isolated gateway mode (no host bridge address), exposed through a trusted fixed-port proxy. Chromium runs in a separate credential-free container sharing only the app network namespace; the trusted host MCP wrapper controls it over a fixed debugger proxy. Codex uses local fixture data to compare the design at the reference dimensions and exercise the page at 390 × 844. Screenshots are optional. Phone checks cover horizontal overflow, clipped or overlapping content, reachable navigation, and readable text. Clear usability problems enter the repair loop. It must visually inspect affected pages, not only read source or accessibility snapshots.
+- Generated app code builds and runs inside a container without host mounts or reviewer credentials, on an internal network with isolated gateway mode (no host bridge address), exposed through a trusted fixed-port proxy. The reviewer is prompted to use Computer Use. The GitHub Actions runner must provide a compatible Computer Use backend. Codex uses local fixture data to compare the design at the reference dimensions and exercise the page at 390 × 844. Screenshots are optional. Phone checks cover horizontal overflow, clipped or overlapping content, reachable navigation, and readable text. Clear usability problems enter the repair loop. It must visually inspect affected pages, not only read source or accessibility snapshots.
 - Incomplete browser inspection fails review and requires human attention. Structured review results identify the reviewed commit and inspected local URLs. The designer and developer review the PR before merging.
-- Inspection reports and optional browser screenshots are available from a PR comment linking the verification run.
+- Inspection reports are available from a PR comment linking the verification run.
 - The new migration only removes the obsolete technical output requirement. It does not introduce progress states; completed still does not mean a verified PR.
 - Local checks: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm run test:integration` against local Supabase, and `npm run test:e2e`. The browser smoke test invokes Playwright MCP directly and never calls Codex.
