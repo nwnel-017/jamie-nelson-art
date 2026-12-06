@@ -2,7 +2,7 @@ import { z } from "zod";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
-import { readPlanningConfig } from "@server/utils/agent/github/workflow";
+import { readPlanningConnection } from "@server/utils/agent/github/workflow";
 import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
 import { readAgentBody } from "@server/utils/agent/http/read-body";
 import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
@@ -22,7 +22,7 @@ const emailRequest = z.discriminatedUnion("action", [
 export default defineEventHandler(async (event) => {
   try {
     setHeader(event, "cache-control", "no-store");
-    const config = readPlanningConfig(useRuntimeConfig(event));
+    const config = readPlanningConnection(useRuntimeConfig(event));
     await requireGitHubWorker(event, config, "notification");
     const jobId = requireDesignRequestId(event);
     const body = emailRequest.safeParse(

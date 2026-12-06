@@ -6,6 +6,7 @@ import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   requirePlanningPullRequest,
   type PlanningConfig,
+  type PlanningConnection,
 } from "@server/utils/agent/github/workflow";
 
 type Client = SupabaseClient<Database>;
@@ -154,7 +155,7 @@ export async function recordTechnicalDesignPublication(
   jobId: string,
   run: PlanningRun,
   publication: { prNumber: number; head: string },
-  config: PlanningConfig,
+  config: PlanningConnection,
 ) {
   const { job } = await workerBudget(supabase, jobId, run, true);
   await requirePlanningPullRequest(config, { ...publication, designId: job.design_request_id });

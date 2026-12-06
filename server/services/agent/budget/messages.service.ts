@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getClaudeModel } from "@server/utils/agent/models/claude-model";
 import type { Database } from "#types/supabase/database";
 import {
   allowance, budgetStop, budgetWorkerCall, positiveTokenCount, readStreamEvents, stopBudget,
@@ -33,8 +34,16 @@ function messagesUsage(bytes: Buffer, stream: boolean, model: string) {
       throw new Error("Unknown Messages stream usage");
     }
     message = starts[0].message;
-    output = final.usage?.output_tokens;
+    let previousOutput = message?.usage?.output_tokens;
+    if (!Number.isSafeInteger(previousOutput) || previousOutput < 0) {
+      throw new Error("Unknown Messages output usage");
+    }
     for (const delta of deltas) {
+      const cumulativeOutput = delta.usage?.output_tokens;
+      if (!Number.isSafeInteger(cumulativeOutput) || cumulativeOutput < previousOutput) {
+        throw new Error("Inconsistent Messages output usage");
+      }
+      previousOutput = cumulativeOutput;
       for (const field of ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]) {
         if (delta.usage?.[field] !== undefined &&
           delta.usage[field] !== (message?.usage?.[field] ?? 0)) {
@@ -42,10 +51,7 @@ function messagesUsage(bytes: Buffer, stream: boolean, model: string) {
         }
       }
     }
-    const initialOutput = message?.usage?.output_tokens;
-    if (!Number.isSafeInteger(initialOutput) || initialOutput < 0 || output < initialOutput) {
-      throw new Error("Inconsistent Messages output usage");
-    }
+    output = previousOutput;
   } else {
     message = JSON.parse(bytes.toString("utf8"));
     if (!message?.stop_reason) throw new Error("Incomplete Messages response");
@@ -56,12 +62,7 @@ function messagesUsage(bytes: Buffer, stream: boolean, model: string) {
   const written = usage?.cache_creation_input_tokens === undefined ? 0 : usage.cache_creation_input_tokens;
   const cached = usage?.cache_read_input_tokens === undefined ? 0 : usage.cache_read_input_tokens;
   const totalInput = input + written + cached;
-  const returned = message?.model;
-  const matchesModel = returned === model || (
-    typeof returned === "string" && returned.startsWith(`${model}-`) &&
-    /^\d{8}$/.test(returned.slice(model.length + 1))
-  );
-  if (message?.type !== "message" || !matchesModel ||
+  if (message?.type !== "message" || message.model !== model ||
     typeof message.id !== "string" || !message.id ||
     ![input, written, cached, output, totalInput].every((tokens) => Number.isSafeInteger(tokens) && tokens >= 0)) {
     throw new Error("Unknown Messages usage");
@@ -102,14 +103,27 @@ export async function budgetMessages(
       (tool) => tool && (tool.type === undefined || tool.type === "custom") &&
         typeof tool.name === "string" && tool.input_schema && typeof tool.input_schema === "object",
     ))) &&
-    (!beta || /^[a-z0-9, -]{1,512}$/.test(beta));
+    (!beta || (
+      /^[a-z0-9, -]{1,512}$/.test(beta) &&
+      !beta.split(",").some((feature) => feature.trim().startsWith("context-1m-"))
+    ));
   if (!supported || !config.apiKey.trim() || !inputBound || requestedOutput < 16) {
     await stopBudget(client, { p_id: id, p_owner: owner, p_reason: "unsupported_provider" });
     throw budgetStop();
   }
+  let model;
+  try {
+    model = await getClaudeModel(config.model, config.apiKey, request);
+    if (model.id !== config.model || model.max_input_tokens > inputBound || model.max_tokens < 16) {
+      throw new Error("Claude model exceeds worker bounds");
+    }
+  } catch {
+    await stopBudget(client, { p_id: id, p_owner: owner, p_reason: "invalid_configuration" });
+    throw budgetStop();
+  }
   const stream = body.stream === true;
   return budgetWorkerCall(
-    client, id, owner, stage, workerScope, allowance(), inputBound, requestedOutput, stream,
+    client, id, owner, stage, workerScope, allowance(), inputBound, Math.min(requestedOutput, model.max_tokens), stream,
     (maxTokens) => request("https://api.anthropic.com/v1/messages", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
       headers: {

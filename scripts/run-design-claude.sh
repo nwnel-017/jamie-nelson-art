@@ -34,6 +34,7 @@ else
 fi
 
 export ANTHROPIC_BASE_URL="${TECHNICAL_JOBS_BACKEND_URL%/}/api/agent/technical-jobs/$TECHNICAL_JOB_ID/$stage"
+status=0
 docker run --rm --network "$network" --read-only --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --pids-limit 256 --tmpfs /tmp:rw,nosuid,size=512m \
@@ -41,11 +42,14 @@ docker run --rm --network "$network" --read-only --cap-drop ALL \
   --env GITHUB_WORKSPACE --env RUNNER_TEMP --env DESIGN_MODEL \
   --env ANTHROPIC_BASE_URL --env ANTHROPIC_AUTH_TOKEN \
   "${mounts[@]}" public.ecr.aws/docker/library/node:24-bookworm-slim \
-  node /opt/claude/runner.mjs "$stage"
+  node /opt/claude/runner.mjs "$stage" || status=$?
 
 if [[ "$stage" == verification ]]; then
-  cp "$output/implementation-review.json" "$RUNNER_TEMP/implementation-review.json"
   for artifact in browser-audit.jsonl browser-evidence; do
     if [[ -e "$output/$artifact" ]]; then cp -R "$output/$artifact" "$RUNNER_TEMP/"; fi
   done
+  if [[ "$status" == 0 ]]; then
+    cp "$output/implementation-review.json" "$RUNNER_TEMP/implementation-review.json"
+  fi
 fi
+exit "$status"

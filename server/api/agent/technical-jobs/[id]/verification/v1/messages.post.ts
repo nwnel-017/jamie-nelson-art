@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
     // Admission itself owns overlap handling; inspection must not disturb an active call.
     const { job, owner } = await verificationBudget(client, id, run, "inspect");
     if (job.verification_runner !== "claude-code") throw new HandoffError(403, "This job requires Codex.");
-    const body = await readAgentBody(event, 16 * 1024 * 1024, "Implementation request too large.") as Record<string, unknown>;
+    const body = await readAgentBody(event, 16 * 1024 * 1024, "Verification request too large.") as Record<string, unknown>;
     const config = useRuntimeConfig(event);
     return await budgetMessages({
       model: (job.verification_model ?? job.model),
@@ -25,5 +25,5 @@ export default defineEventHandler(async (event) => {
       inputBound: config.planningInputTokenBound,
       outputCap: config.aiMaxOutputTokens,
     }, client, job.design_request_id, owner, "verification", body, getHeader(event, "anthropic-beta"), verificationScope(run));
-  } catch (error) { throw agentRequestError(error, "Implementation inference stopped."); }
+  } catch (error) { throw agentRequestError(error, "Verification inference stopped."); }
 });

@@ -1,7 +1,8 @@
-import { budgetStop } from "../budget/budget.service";
+import { budgetStop, positiveTokenCount } from "../budget/budget.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import { getRequestWithDraft } from "@server/services/agent/requirements/design-drafts.service";
+import { getClaudeModel } from "@server/utils/agent/models/claude-model";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   resolvePlanningCommit,
@@ -40,6 +41,24 @@ function implementationResponse(job: TechnicalDesignJob, draftVersion: number) {
   };
 }
 
+async function resolveRunnerModel(runner: PlanningConfig["implementationRunner"], model: string, anthropic: PlanningConfig["anthropic"]) {
+  if (runner === "codex") return model;
+  try {
+    if (!anthropic) throw new Error("Missing Anthropic configuration");
+    const info = await getClaudeModel(model, anthropic.apiKey);
+    if (info.max_input_tokens > positiveTokenCount(anthropic.inputBound)) {
+      throw new Error("Claude context window exceeds the configured input bound");
+    }
+    return info.id;
+  } catch {
+    throw new HandoffError(
+      503,
+      "Confirm the configured Claude model, Anthropic API key, and planning input bound.",
+      "PLANNING_NOT_CONFIGURED",
+    );
+  }
+}
+
 export async function executeDesignRequest(
   supabase: SupabaseClient<Database>,
   id: string,
@@ -67,16 +86,20 @@ export async function executeDesignRequest(
   // returns success when a job is running
   if (existing) return implementationResponse(existing, request.draft.version);
 
+  const model = await resolveRunnerModel(config.implementationRunner, config.model, config.anthropic);
+  const verificationModel = config.verificationRunner === config.implementationRunner && config.verificationModel === config.model
+    ? model
+    : await resolveRunnerModel(config.verificationRunner, config.verificationModel, config.anthropic);
   const repositorySha = await resolvePlanningCommit(config, id);
   const { created, job } = await reserveTechnicalDesignJob(supabase, {
     requestId: id,
     userId,
     repositorySha,
     promptVersion: config.promptVersion,
-    model: config.model,
+    model,
     implementationRunner: config.implementationRunner,
     verificationRunner: config.verificationRunner,
-    verificationModel: config.verificationModel,
+    verificationModel,
   });
   if (!created) return implementationResponse(job, request.draft.version);
   let runId: string;

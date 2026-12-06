@@ -4,7 +4,7 @@ import { z } from "zod";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   PLANNING_WORKFLOW,
-  type PlanningConfig,
+  type PlanningConnection,
 } from "@server/utils/agent/github/workflow";
 
 const githubKeys = createRemoteJWKSet(
@@ -25,7 +25,7 @@ export type GitHubWorkerIdentity = { runId: string; runAttempt: number };
 
 export async function verifyGitHubWorkerToken(
   token: string,
-  config: PlanningConfig,
+  config: PlanningConnection,
   keys = githubKeys,
   purpose: "planning" | "notification" | "verification" = "planning",
 ): Promise<GitHubWorkerIdentity> {
@@ -64,7 +64,7 @@ export async function verifyGitHubWorkerToken(
 
 export async function requireGitHubWorker(
   event: H3Event,
-  config: PlanningConfig,
+  config: PlanningConnection,
   purpose: "planning" | "notification" | "verification" = "planning",
 ): Promise<GitHubWorkerIdentity> {
   const authorization = getHeader(event, "authorization");

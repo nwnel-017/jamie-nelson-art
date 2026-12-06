@@ -472,6 +472,9 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
         sourceRef: "master",
         backendUrl: "https://backend.example",
         model: "test-model",
+        implementationRunner: "codex" as const,
+        verificationRunner: "codex" as const,
+        verificationModel: "test-model",
         promptVersion: "image-implementation-v1",
       };
       const originalFetch = globalThis.fetch;
@@ -607,13 +610,23 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       workflowRef: "master",
       sourceRef: "master",
       backendUrl: "https://backend.example",
-      model: "test-model",
+      model: "claude-sonnet-4-5",
+      implementationRunner: "claude-code" as const,
+      verificationRunner: "codex" as const,
+      verificationModel: "test-model",
+      anthropic: { apiKey: "test-key", inputBound: 1_050_000 },
       promptVersion: "image-implementation-v1",
     };
     const originalFetch = globalThis.fetch;
     let githubCalls = 0;
+    let claudeAvailable = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(String(input));
+      if (url.href === "https://api.anthropic.com/v1/models/claude-sonnet-4-5") {
+        return claudeAvailable
+          ? Response.json({ type: "model", id: "claude-sonnet-4-5-20250929", max_input_tokens: 200_000, max_tokens: 32_000 })
+          : new Response(null, { status: 404 });
+      }
       if (url.hostname !== "api.github.com") return originalFetch(input, init);
       githubCalls++;
       if (url.pathname.includes("/git/ref/heads/agent/design-"))
@@ -628,6 +641,13 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
         headers: { "content-type": "application/json" },
       });
     });
+
+    await assert.rejects(
+      executeDesignRequest(client, request.id, userId, planningConfig),
+      { code: "PLANNING_NOT_CONFIGURED" },
+    );
+    assert.equal(githubCalls, 0);
+    claudeAvailable = true;
 
     const approval = await executeDesignRequest(
       client,
@@ -645,6 +665,14 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       status: "queued",
     });
     assert.equal(job!.status, "queued");
+    assert.equal(job!.implementation_runner, "claude-code");
+    assert.equal(job!.model, "claude-sonnet-4-5-20250929");
+    assert.equal(job!.verification_runner, "codex");
+    assert.equal(job!.verification_model, "test-model");
+    claudeAvailable = false;
+    assert.deepEqual(await executeDesignRequest(client, request.id, userId, {
+      ...planningConfig, implementationRunner: "codex", model: "replacement-model",
+    }), approval);
     assert.equal(job!.github_run_id, "789");
     assert.equal(githubCalls, 3, "Check the Design branch, resolve the base and dispatch once");
   } finally {
@@ -730,6 +758,9 @@ for (const outcome of ["ready", "failure"] as const) {
       sourceRef: "master",
       backendUrl: "https://backend.example",
       model: "test-model",
+      implementationRunner: "codex" as const,
+      verificationRunner: "codex" as const,
+      verificationModel: "test-model",
       promptVersion: "technical-instructions-v1",
     };
     const originalFetch = globalThis.fetch;

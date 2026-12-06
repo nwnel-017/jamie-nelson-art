@@ -2,7 +2,7 @@
 import { getHeader } from "h3";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
-import { readPlanningConfig } from "@server/utils/agent/github/workflow";
+import { readPlanningConnection } from "@server/utils/agent/github/workflow";
 import {
   verifyPlanningWebhook,
   planningRunFromWebhook,
@@ -41,7 +41,7 @@ export default defineEventHandler(async (event) => {
     } catch {
       throw new HandoffError(400, "Invalid GitHub webhook JSON.");
     }
-    const run = planningRunFromWebhook(body, readPlanningConfig(config));
+    const run = planningRunFromWebhook(body, readPlanningConnection(config));
     if (run) {
       // Successful callbacks are already terminal. Any remaining active job has
       // lost its result or was cancelled and must not stay running indefinitely.

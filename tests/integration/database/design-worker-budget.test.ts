@@ -196,7 +196,7 @@ it("scopes worker authorization to its job and run, then completes after settlin
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
-it.for(["complete", "truncated"])("Claude worker accounts for a %s Messages stream", async (mode, t) => {
+it.for(["complete", "truncated", "decreasing output"])("Claude worker accounts for a %s Messages stream", async (mode, t) => {
   const model = "claude-sonnet-4-6";
   const { db, id, job, run } = await setupJob(t, defaultAllowance, {
     model, implementationRunner: "claude-code", verificationModel: "gpt-5.4",
@@ -218,11 +218,18 @@ it.for(["complete", "truncated"])("Claude worker accounts for a %s Messages stre
       } },
       { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
     ];
-    return streamEvents(...events, ...(mode === "complete" ? [{ type: "message_stop" }] : []));
+    if (mode === "decreasing output") {
+      events.splice(1, 0, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 100 } });
+    }
+    return streamEvents(...events, ...(mode !== "truncated" ? [{ type: "message_stop" }] : []));
   });
-  vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    String(url) === "https://api.anthropic.com/v1/messages" ? upstream() : realFetch(url, init),
-  );
+  vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(url) === `https://api.anthropic.com/v1/models/${model}`) {
+      return Promise.resolve(Response.json({ type: "model", id: model, max_input_tokens: 1_000_000, max_tokens: 32_000 }));
+    }
+    if (String(url) === "https://api.anthropic.com/v1/messages") return upstream();
+    return realFetch(url, init);
+  });
   const send = (jobId: string) => sendWorkerRequest(`${base}/jobs/${jobId}/implementation/v1/messages?beta=true`, token, {
     model, messages: [{ role: "user", content: "Implement the approved design" }], max_tokens: 1000, stream: true,
   });

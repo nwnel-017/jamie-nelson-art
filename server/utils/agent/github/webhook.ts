@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { HandoffError } from "../http/errors";
-import { PLANNING_WORKFLOW, type PlanningConfig } from "./workflow";
+import { PLANNING_WORKFLOW, type PlanningConnection } from "./workflow";
 
 export function verifyPlanningWebhook(
   raw: Buffer,
@@ -37,7 +37,7 @@ const completedRun = z.object({
   }),
 });
 
-export function planningRunFromWebhook(body: unknown, config: PlanningConfig) {
+export function planningRunFromWebhook(body: unknown, config: PlanningConnection) {
   const result = completedRun.safeParse(body);
   if (!result.success) return null;
   const { repository, workflow_run: run } = result.data;
