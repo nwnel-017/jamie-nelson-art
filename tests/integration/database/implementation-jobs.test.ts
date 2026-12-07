@@ -916,7 +916,8 @@ test.each(["in_scope", "out_of_scope", "unclear"])(
           head_branch: "master",
           conclusion: "success",
           path: ".github/workflows/verify-design-pr.yml",
-          display_title: `Verify design PR #17 job ${jobId}`,
+          actor: { login: "github-actions[bot]" },
+          display_title: `CI for design PR #17 at ${head} job ${jobId}`,
         };
         const request = async (input: string, options?: RequestInit) => {
           const url = new URL(input);
@@ -946,17 +947,7 @@ test.each(["in_scope", "out_of_scope", "unclear"])(
             deliveries.push(key);
             return Response.json({ id: "sent" });
           }
-          assert.equal(
-            url.href,
-            `https://api.github.com/repos/owner/repository/commits/${head}/statuses`,
-          );
-          return Response.json([
-            {
-              context: "design-verification",
-              state: "success",
-              target_url: `https://github.com/owner/repository/actions/runs/${verification.id}`,
-            },
-          ]);
+          throw new Error(`Unexpected request to ${url.href}`);
         };
         assert.equal(
           await notifyDesignResult(verification, notificationEnv, request),

@@ -31,6 +31,8 @@ begin
   if found then
     return jsonb_build_object('state', case
       when revision_job.status = 'failed' or revision_job.result_email->>'outcome' = 'failure'
+        -- An unconfirmed dispatch that never started needs a developer.
+        or (revision_job.status = 'dispatching' and revision_job.created_at < now() - interval '1 hour')
         then 'manual_review' else 'received' end);
   end if;
   if p_feedback is null then
