@@ -35,26 +35,12 @@ async function emailClient(env, jobId, request) {
   };
 }
 
-async function passedVerification(repository, head, runId, token, request) {
-  const response = await request(`https://api.github.com/repos/${repository}/commits/${head}/statuses`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok)
-    throw new Error(`Could not read design verification status (HTTP ${response.status}).`);
-  const statuses = await response.json();
-  if (!Array.isArray(statuses)) throw new Error("Invalid verification status response.");
-  const verdict = statuses.find((status) => status.context === "design-verification");
-  return verdict?.state === "success" &&
-    verdict.target_url === `https://github.com/${repository}/actions/runs/${runId}`;
-}
-
 export async function notifyDesignResult(run, env = process.env, request = fetch, wait) {
   const implementation = run.path === ".github/workflows/implement-design.yml";
-  const verification = run.path === ".github/workflows/verify-design-pr.yml";
+  const ci = run.path === ".github/workflows/design-ci.yml";
   if (
-    (!implementation && !verification) ||
+    (!implementation && !ci) ||
+    (ci && run.actor?.login !== "github-actions[bot]") ||
     run.event !== "workflow_dispatch" ||
     run.status !== "completed" ||
     run.run_attempt !== 1 ||
@@ -63,7 +49,7 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
 
   const identity = run.display_title?.match(new RegExp(implementation
     ? `^Technical design job (${uuid})$`
-    : `^Verify design PR #([1-9][0-9]*) job (${uuid})$`, "i"));
+    : `^CI for design PR #([1-9][0-9]*) job (${uuid})$`, "i"));
   if (!identity) return null;
   const repository = env.GITHUB_REPOSITORY;
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repository) || !Number.isSafeInteger(run.id) || run.id <= 0)
@@ -78,6 +64,7 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
   const number = state.published_pr_number;
   const hasPullRequest = Number.isSafeInteger(number) && number > 0 &&
     /^[0-9a-f]{40}$/.test(state.published_head_sha);
+  if (ci && (!hasPullRequest || String(number) !== identity[1])) return null;
   const mailEnv = {
     ...env,
     DESIGN_JOB_ID: jobId,
@@ -86,10 +73,8 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
   };
   if (!state.result_email) {
     if (implementation && run.conclusion === "success" && state.status !== "failed") return null;
-    if (verification && (!hasPullRequest || String(number) !== identity[1])) return null;
-    const ready = verification && run.conclusion === "success" &&
-      await passedVerification(repository, state.published_head_sha, run.id, env.GH_TOKEN, request);
-    state = await emailState("save", createResultEmail(ready ? "ready" : "failure", mailEnv));
+    const ready = ci && run.conclusion === "success";
+    state = await emailState("save", createResultEmail(ready ? "ready" : "failure", mailEnv, ci ? run.conclusion : undefined));
   }
   if (state.email_sent_at) return null;
   const result = await sendSavedResultEmail(state.result_email, mailEnv, request, wait);

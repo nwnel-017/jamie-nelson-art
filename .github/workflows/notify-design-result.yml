@@ -3,7 +3,7 @@ run-name: Notify design run ${{ github.event.workflow_run.id }}
 
 on:
   workflow_run:
-    workflows: [Implement approved design, Verify design pull request]
+    workflows: [Implement approved design, Run CI for design pull request]
     types: [completed]
 
 permissions: {}
@@ -18,7 +18,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      statuses: read
       id-token: write
     steps:
       - name: Check out trusted notification code
@@ -33,7 +32,6 @@ jobs:
       - name: Email the terminal outcome
         env:
           TECHNICAL_JOBS_BACKEND_URL: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}
-          GH_TOKEN: ${{ github.token }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}

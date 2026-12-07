@@ -3,7 +3,7 @@ on:
   pull_request:
   push:
     branches: [master]
-  # Design verification runs these checks on an agent PR commit.
+  # Design PRs reuse these checks for the published commit.
   workflow_call:
     inputs:
       ref:

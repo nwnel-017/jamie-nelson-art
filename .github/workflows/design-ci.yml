@@ -1,0 +1,63 @@
+name: Run CI for design pull request
+run-name: "CI for design PR #${{ inputs.pr_number }} job ${{ inputs.job_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Original technical design job UUID
+        required: true
+        type: string
+      pr_number:
+        description: Pull request number
+        required: true
+        type: string
+      design_id:
+        description: Stable design request UUID
+        required: true
+        type: string
+      expected_head_sha:
+        description: Exact PR commit associated with this CI request
+        required: true
+        type: string
+permissions: {}
+
+concurrency:
+  group: design-ci-${{ inputs.design_id }}
+  cancel-in-progress: false
+
+jobs:
+  pr:
+    if: github.run_attempt == 1 && github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+    steps:
+      - name: Validate request and resolve current PR head
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          DESIGN_ID: ${{ inputs.design_id }}
+          EXPECTED_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$DESIGN_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || exit 1
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo' <<<"$pr" > /dev/null
+          ref=$(jq -r .head.ref <<<"$pr")
+          sha=$(jq -r .head.sha <<<"$pr")
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$sha" == "$EXPECTED_SHA" ]] || exit 1
+          [[ "$ref" == "agent/design-$DESIGN_ID" && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: pr
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.pr.outputs.head_sha }}
