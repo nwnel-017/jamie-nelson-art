@@ -15,6 +15,7 @@ const head = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
 // Keep trusted instructions separate from the PR diff.
+fs.writeFileSync(path.join(temporary, "review-system-prompt.txt"), IMPLEMENTATION_REVIEW_PROMPT);
 const home = path.join(temporary, "review-codex-home");
 fs.mkdirSync(home, { recursive: true });
 fs.writeFileSync(
@@ -63,7 +64,7 @@ const env = {
   DESIGN_BROWSER_AUDIT: path.join(temporary, "browser-audit.jsonl"),
   DESIGN_BROWSER_COMMIT: head,
 };
-fs.writeFileSync(path.join(temporary, "review-browser.json"), JSON.stringify({ args, env, tools }));
+fs.writeFileSync(path.join(temporary, "review-browser.json"), JSON.stringify({ mcpServers: { playwright: { command: "node", args, env } } }));
 fs.appendFileSync(
   path.join(home, "config.toml"),
   [

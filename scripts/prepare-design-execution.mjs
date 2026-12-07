@@ -11,6 +11,7 @@ const { TECHNICAL_EXECUTION_PROMPT: prompt } = await import(
     import.meta.url,
   )
 );
+await fs.writeFile(path.join(directory, "execution-system-prompt.txt"), prompt);
 const home = path.join(directory, "executor-home");
 await fs.mkdir(home, { recursive: true });
 await fs.writeFile(

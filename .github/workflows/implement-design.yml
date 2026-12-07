@@ -126,12 +126,33 @@ jobs:
           model: ${{ needs.claim.outputs.model }}
           prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
           codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+      - name: Install Claude Code
+        if: needs.claim.outputs.runner == 'claude-code'
+        run: npm install --prefix "$RUNNER_TEMP/claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.334
       - name: Implement approved design with Claude Code
         if: needs.claim.outputs.runner == 'claude-code'
         env:
           DESIGN_MODEL: ${{ needs.claim.outputs.model }}
           ANTHROPIC_AUTH_TOKEN: ${{ steps.budget.outputs.token }}
-        run: bash control/scripts/run-design-claude.sh implementation
+        run: |
+          set -o pipefail
+          readonly_mount="$GITHUB_WORKSPACE/source/.git"
+          sudo mount -o bind,ro "$readonly_mount" "$readonly_mount"
+          trap 'cd "$GITHUB_WORKSPACE"; sudo umount "$readonly_mount"' EXIT
+          cd source
+          node ../control/scripts/claude-design-input.mjs "$RUNNER_TEMP/technical-design-job/execution-prompt.txt" "$RUNNER_TEMP/technical-design-job/design.png" |
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/claude" \
+            ANTHROPIC_AUTH_TOKEN="$ANTHROPIC_AUTH_TOKEN" \
+            ANTHROPIC_BASE_URL="${TECHNICAL_JOBS_BACKEND_URL%/}/api/agent/technical-jobs/$TECHNICAL_JOB_ID/implementation" \
+            ANTHROPIC_DEFAULT_HAIKU_MODEL="$DESIGN_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$DESIGN_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$DESIGN_MODEL" \
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 ENABLE_TOOL_SEARCH=false \
+            "$RUNNER_TEMP/claude/node_modules/.bin/claude" -p --model "$DESIGN_MODEL" \
+            --restricted --disable-slash-commands --permission-mode dontAsk --strict-mcp-config \
+            --no-session-persistence --system-prompt-file "$RUNNER_TEMP/technical-design-job/execution-system-prompt.txt" \
+            --tools Read,Glob,Grep,Edit,Write --allowedTools 'Read,Glob,Grep,Edit,Write' \
+            --input-format stream-json --output-format stream-json --verbose > "$RUNNER_TEMP/claude-result.jsonl"
+          jq -se 'map(select(.type == "result")) | last | .subtype == "success" and .is_error == false' \
+            "$RUNNER_TEMP/claude-result.jsonl" >/dev/null
       - name: Export generated patch
         if: always()
         working-directory: source
