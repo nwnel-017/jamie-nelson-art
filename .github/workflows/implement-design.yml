@@ -250,7 +250,7 @@ jobs:
           PREVIEW_PR_NUMBER: ${{ needs.claim.outputs.preview_pr_number }}
         run: node ../control/scripts/publish-design.mjs
 
-  # Settle implementation before verification can spend from the same budget.
+  # Record the published PR before starting CI.
   report:
     needs: [claim, scope, implement, publish]
     if: always() && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
@@ -270,7 +270,7 @@ jobs:
         env:
           TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.publish.result }}
         run: node scripts/technical-design-job-worker.mjs result
-      - name: Dispatch one Design verification pass
+      - name: Run standard CI for the published PR
         if: needs.publish.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -280,5 +280,5 @@ jobs:
           WORKFLOW_REF: ${{ github.ref_name }}
         run: |
           gh workflow run verify-design-pr.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
-            -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" -f context_run_id="$GITHUB_RUN_ID" \
+            -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" \
             -f expected_head_sha="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"

@@ -776,17 +776,6 @@ for (const outcome of ["ready", "failure"] as const) {
           state: "open",
           head: { sha: designSha, ref: `agent/design-${design.id}`, repo: { full_name: config.repository } },
         });
-      if (
-        url.pathname.endsWith("/statuses") &&
-        url.pathname.includes("/commits/")
-      )
-        return json([
-          {
-            context: "design-verification",
-            state: "success",
-            target_url: "https://github.com/owner/repository/actions/runs/900",
-          },
-        ]);
       if (url.pathname.includes("/git/ref/heads/agent/design-"))
         return new Response(null, { status: 404 });
       if (url.pathname.includes("/commits/"))
@@ -795,6 +784,7 @@ for (const outcome of ["ready", "failure"] as const) {
     };
     const completedRun = {
       id: outcome === "ready" ? 900 : 789,
+      actor: { login: "github-actions[bot]" },
       head_sha: "e".repeat(40),
       run_attempt: 1,
       event: "workflow_dispatch",
@@ -829,7 +819,7 @@ for (const outcome of ["ready", "failure"] as const) {
         designSha = implementGallery(claimed);
         await recordTechnicalDesignPublication(client, jobId, worker, { prNumber: 17, head: designSha }, config);
         await finishTechnicalDesignJob(client, jobId, worker);
-        completedRun.display_title = `Verify design PR #17 job ${jobId}`;
+        completedRun.display_title = `CI for design PR #17 at ${designSha} job ${jobId}`;
         await notifyDesignResult(completedRun, notificationEnv, request);
       } else {
         await failTechnicalDesignJob(client, jobId, worker);

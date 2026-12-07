@@ -6,7 +6,6 @@ const job = "12345678-1234-4234-8234-123456789abc";
 const sha = "a".repeat(40);
 const env = {
   GITHUB_REPOSITORY: "owner/repo",
-  GH_TOKEN: "token",
   RESEND_API_KEY: "key",
   RESEND_FROM_EMAIL: "updates@example.test",
   ADMIN_EMAIL: "admin@example.test",
@@ -24,21 +23,16 @@ const implementation = {
   display_title: `Technical design job ${job}`,
   conclusion: "failure",
 };
-const verification = {
+const ci = {
   ...implementation,
   id: 13,
+  actor: { login: "github-actions[bot]" },
   path: ".github/workflows/verify-design-pr.yml",
-  display_title: `Verify design PR #17 job ${job}`,
+  display_title: `CI for design PR #17 at ${sha} job ${job}`,
   conclusion: "success",
 };
 const published = { published_pr_number: 17, published_head_sha: sha };
-const passed = {
-  context: "design-verification",
-  state: "success",
-  target_url: "https://github.com/owner/repo/actions/runs/13",
-};
-
-function transport(jobState = {}, statuses = [passed]) {
+function transport(jobState = {}) {
   const emails = [];
   let saved = null;
   let sent = null;
@@ -64,18 +58,16 @@ function transport(jobState = {}, statuses = [passed]) {
       emails.push(JSON.parse(options.body));
       return Response.json({ id: "sent" });
     }
-    assert.equal(origin, "https://api.github.com");
-    assert.equal(pathname, `/repos/owner/repo/commits/${sha}/statuses`);
-    return Response.json(statuses);
+    throw new Error(`Unexpected request to ${origin}`);
   };
 
   return { emails, request };
 }
 
-test("a verified commit sends the saved PR link without querying a preview", async () => {
+test("successful CI sends the saved PR link and result", async () => {
   const { emails, request } = transport(published);
-  assert.equal(await notifyDesignResult(verification, env, request), "sent");
-  assert.match(emails[0].text, /ready for approval/);
+  assert.equal(await notifyDesignResult(ci, env, request), "sent");
+  assert.match(emails[0].text, /CI result: passed/);
   assert.match(emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
 });
 
@@ -96,23 +88,28 @@ test("a failure before publication includes the request reference", async () => 
   assert.match(emails[0].text, new RegExp(job));
 });
 
-test("failed or missing verification and failed dispatch include the published PR", async () => {
-  for (const run of [verification, { ...verification, conclusion: "cancelled" }, implementation]) {
-    const { emails, request } = transport({ ...published, status: "completed" }, [{ ...passed, target_url: "https://github.com/owner/repo/actions/runs/74" }]);
+test("failed or canceled CI and failed dispatch include the published PR", async () => {
+  for (const run of [{ ...ci, conclusion: "failure" }, { ...ci, conclusion: "cancelled" }, implementation]) {
+    const { emails, request } = transport({ ...published, status: "completed" });
     await notifyDesignResult(run, env, request);
     assert.match(emails[0].text, /contact the developer/i);
+    if (run !== implementation)
+      assert.match(emails[0].text, run.conclusion === "failure" ? /CI result: failed/ : /CI result: canceled/);
     assert.match(emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
   }
 });
 
-test("an untrusted event or a verifier for a different PR sends nothing", async () => {
-  for (const changes of [{ head_branch: "other" }, { run_attempt: 2 }, { path: ".github/workflows/other.yml" }]) {
-    assert.equal(await notifyDesignResult({ ...verification, ...changes }, env, () => {
+test("an untrusted event or CI for a different PR or commit sends nothing", async () => {
+  for (const changes of [{ actor: { login: "someone" } }, { head_branch: "other" }, { run_attempt: 2 }, { path: ".github/workflows/other.yml" }]) {
+    assert.equal(await notifyDesignResult({ ...ci, ...changes }, env, () => {
       throw new Error("Unexpected request");
     }), null);
   }
   const { emails, request } = transport(published);
-  await notifyDesignResult({ ...verification, display_title: `Verify design PR #18 job ${job}` }, env, request);
+  for (const title of [
+    `CI for design PR #18 at ${sha} job ${job}`,
+    `CI for design PR #17 at ${"b".repeat(40)} job ${job}`,
+  ]) await notifyDesignResult({ ...ci, display_title: title }, env, request);
   assert.equal(emails.length, 0);
 });
 
@@ -124,26 +121,16 @@ test("duplicate completion and a transient mail failure reuse the stored result"
       return new Response("{}", { status: 503 });
     return request(url, options);
   };
-  await assert.rejects(notifyDesignResult(verification, env, deliver, async () => {}), /HTTP 503/);
+  await assert.rejects(notifyDesignResult(ci, env, deliver, async () => {}), /HTTP 503/);
   failDelivery = false;
   const retry = (url, options) => {
     if (String(url).includes("api.github.com")) throw new Error("Do not re-evaluate a saved outcome");
     return deliver(url, options);
   };
-  await notifyDesignResult(verification, env, retry);
-  await notifyDesignResult(verification, env, retry);
+  await notifyDesignResult(ci, env, retry);
+  await notifyDesignResult(ci, env, retry);
   assert.equal(emails.length, 1);
-  assert.match(emails[0].text, /ready for approval/);
-});
-
-test("GitHub read failure leaves the outcome retryable", async () => {
-  const { emails, request } = transport(published);
-  await assert.rejects(notifyDesignResult(verification, env, (url, options) => {
-    if (String(url).includes("api.github.com"))
-      return new Response("{}", { status: 503 });
-    return request(url, options);
-  }), /HTTP 503/);
-  assert.equal(emails.length, 0);
+  assert.match(emails[0].text, /CI result: passed/);
 });
 
 test("manual scope handoff needs no email, while a verified revision emails the same PR", async () => {
@@ -152,8 +139,8 @@ test("manual scope handoff needs no email, while a verified revision emails the 
   assert.equal(handoff.emails.length, 0);
 
   const revision = transport({ ...published, feedback_scope: "in_scope", status: "completed" });
-  await notifyDesignResult(verification, env, revision.request);
+  await notifyDesignResult(ci, env, revision.request);
   assert.equal(revision.emails.length, 1);
-  assert.match(revision.emails[0].text, /ready for approval/);
+  assert.match(revision.emails[0].text, /CI result: passed/);
   assert.match(revision.emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
 });

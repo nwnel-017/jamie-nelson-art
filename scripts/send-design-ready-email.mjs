@@ -45,17 +45,24 @@ function readyContent(prNumber, prUrl) {
 }
 
 // Save the entire message so configuration changes cannot alter a delivery retry.
-export function createResultEmail(outcome, env) {
+export function createResultEmail(outcome, env, ciConclusion) {
   if (!['ready', 'failure'].includes(outcome)) throw new Error('Invalid email outcome.');
   const prUrl = env.DESIGN_PR_URL ? httpsUrl(env.DESIGN_PR_URL) : undefined;
+  const content = outcome === 'ready'
+    ? readyContent(env.DESIGN_PR_NUMBER, prUrl)
+    : failureContent(required(env, 'DESIGN_JOB_ID'), prUrl);
+  if (ciConclusion) {
+    const status = { success: 'passed', cancelled: 'canceled', failure: 'failed' };
+    const result = `CI result: ${status[ciConclusion] ?? ciConclusion}.`;
+    content.text += `\n\n${result}`;
+    content.html += `<p>${escapeHtml(result)}</p>`;
+  }
   return {
     outcome,
     message: {
       from: required(env, 'RESEND_FROM_EMAIL'),
       to: [required(env, 'ADMIN_EMAIL')],
-      ...(outcome === 'ready'
-        ? readyContent(env.DESIGN_PR_NUMBER, prUrl)
-        : failureContent(required(env, 'DESIGN_JOB_ID'), prUrl)),
+      ...content,
     },
   };
 }

@@ -102,23 +102,26 @@ export default defineEventHandler(async (event) => {
       );
 
     const config = readPlanningConfig(runtime);
-    try {
-      await requirePlanningPullRequest(config, {
-        designId,
-        prNumber: current.pr_number,
-        head,
-      });
-    } catch (error) {
-      if (error instanceof HandoffError && error.statusCode === 403)
+    const requireCurrentPullRequest = async () => {
+      try {
+        await requirePlanningPullRequest(config, {
+          designId,
+          prNumber: current.pr_number,
+          head,
+        });
+      } catch (error) {
+        if (error instanceof HandoffError && error.statusCode === 403)
+          throw new HandoffError(
+            409,
+            "This preview has changed. Open the latest preview to send feedback.",
+          );
         throw new HandoffError(
-          409,
-          "This preview has changed. Open the latest preview to send feedback.",
+          503,
+          "Could not check the pull request. Please retry.",
         );
-      throw new HandoffError(
-        503,
-        "Could not check the pull request. Please retry.",
-      );
-    }
+      }
+    };
+    await requireCurrentPullRequest();
 
     const result = await status(parsed.data.feedback);
     if (result.state === "received" || result.state === "manual_review")
@@ -128,6 +131,14 @@ export default defineEventHandler(async (event) => {
         409,
         "This preview is unavailable for feedback. Open the latest verified preview.",
       );
+
+    // The PR can advance while the revision is reserved.
+    try {
+      await requireCurrentPullRequest();
+    } catch (error) {
+      await markTechnicalJobDispatchFailed(client, result.job_id);
+      throw error;
+    }
 
     let runId: string;
     try {
