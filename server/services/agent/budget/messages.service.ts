@@ -18,52 +18,23 @@ interface MessagesConfig {
   outputCap: string | number;
 }
 
-function messagesUsage(bytes: Buffer, stream: boolean, model: string) {
-  let message;
-  let output;
-  if (stream) {
-    const events = readStreamEvents(bytes).filter((event) => event.type !== "ping");
-    const starts = events.filter((event) => event.type === "message_start");
-    const stops = events.filter((event) => event.type === "message_stop");
-    const deltas = events.filter((event) => event.type === "message_delta");
-    const final = deltas.at(-1);
-    if (starts.length !== 1 || starts[0] !== events[0] ||
-      stops.length !== 1 || stops[0] !== events.at(-1) ||
-      final !== events.at(-2) || !final?.delta?.stop_reason ||
-      events.some((event) => event.type === "error")) {
-      throw new Error("Unknown Messages stream usage");
-    }
-    message = starts[0].message;
-    let previousOutput = message?.usage?.output_tokens;
-    if (!Number.isSafeInteger(previousOutput) || previousOutput < 0) {
-      throw new Error("Unknown Messages output usage");
-    }
-    for (const delta of deltas) {
-      const cumulativeOutput = delta.usage?.output_tokens;
-      if (!Number.isSafeInteger(cumulativeOutput) || cumulativeOutput < previousOutput) {
-        throw new Error("Inconsistent Messages output usage");
-      }
-      previousOutput = cumulativeOutput;
-      for (const field of ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]) {
-        if (delta.usage?.[field] !== undefined &&
-          delta.usage[field] !== (message?.usage?.[field] ?? 0)) {
-          throw new Error("Inconsistent Messages input usage");
-        }
-      }
-    }
-    output = previousOutput;
-  } else {
-    message = JSON.parse(bytes.toString("utf8"));
-    if (!message?.stop_reason) throw new Error("Incomplete Messages response");
-    output = message.usage?.output_tokens;
+function messagesUsage(bytes: Buffer, model: string) {
+  const events = readStreamEvents(bytes).filter((event) => event.type !== "ping");
+  const start = events[0];
+  const final = events.at(-2);
+  if (start?.type !== "message_start" || final?.type !== "message_delta" ||
+    !final.delta?.stop_reason || events.at(-1)?.type !== "message_stop" ||
+    events.some((event) => event.type === "error")) {
+    throw new Error("Incomplete Messages stream");
   }
-  const usage = message?.usage;
-  const input = usage?.input_tokens;
-  const written = usage?.cache_creation_input_tokens === undefined ? 0 : usage.cache_creation_input_tokens;
-  const cached = usage?.cache_read_input_tokens === undefined ? 0 : usage.cache_read_input_tokens;
+  const usage = start.message?.usage;
+  const finalUsage = final.usage;
+  const input = finalUsage?.input_tokens ?? usage?.input_tokens;
+  const written = finalUsage?.cache_creation_input_tokens ?? usage?.cache_creation_input_tokens ?? 0;
+  const cached = finalUsage?.cache_read_input_tokens ?? usage?.cache_read_input_tokens ?? 0;
+  const output = finalUsage?.output_tokens;
   const totalInput = input + written + cached;
-  if (message?.type !== "message" || message.model !== model ||
-    typeof message.id !== "string" || !message.id ||
+  if (start.message?.model !== model ||
     ![input, written, cached, output, totalInput].every((tokens) => Number.isSafeInteger(tokens) && tokens >= 0)) {
     throw new Error("Unknown Messages usage");
   }
@@ -93,13 +64,11 @@ export async function budgetMessages(
   const inputBound = positiveTokenCount(config.inputBound);
   const outputCap = positiveTokenCount(config.outputCap);
   const requestedOutput = Math.min(positiveTokenCount(body.max_tokens), outputCap);
-  const supported = body.model === config.model &&
+  const supported = body.model === config.model && body.stream === true &&
     Object.keys(body).every((key) => fields.has(key)) &&
     supportedMessages(body.messages) &&
-    (body.stream === undefined || typeof body.stream === "boolean") &&
     (body.tools === undefined || (Array.isArray(body.tools) && body.tools.every(
-      (tool) => tool && (tool.type === undefined || tool.type === "custom") &&
-        typeof tool.name === "string" && tool.input_schema && typeof tool.input_schema === "object",
+      (tool) => tool && (tool.type === undefined || tool.type === "custom"),
     ))) &&
     (!beta || (
       /^[a-z0-9, -]{1,512}$/.test(beta) &&
@@ -119,9 +88,8 @@ export async function budgetMessages(
     await stopBudget(client, { p_id: id, p_owner: owner, p_reason: "invalid_configuration" });
     throw budgetStop();
   }
-  const stream = body.stream === true;
   return budgetWorkerCall(
-    client, id, owner, "implementation", undefined, allowance(), inputBound, Math.min(requestedOutput, model.max_tokens), stream,
+    client, id, owner, "implementation", undefined, allowance(), inputBound, Math.min(requestedOutput, model.max_tokens), true,
     (maxTokens) => request("https://api.anthropic.com/v1/messages", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
       headers: {
@@ -132,6 +100,6 @@ export async function budgetMessages(
       },
       body: JSON.stringify({ ...body, max_tokens: maxTokens }),
     }),
-    (bytes) => messagesUsage(bytes, stream, config.model),
+    (bytes) => messagesUsage(bytes, config.model),
   );
 }

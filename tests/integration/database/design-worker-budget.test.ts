@@ -196,7 +196,7 @@ it("scopes worker authorization to its job and run, then completes after settlin
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
-it.for(["complete", "truncated", "decreasing output"])("Claude worker accounts for a %s Messages stream", async (mode, t) => {
+it.for(["complete", "truncated", "missing usage"])("Claude worker accounts for a %s Messages stream", async (mode, t) => {
   const model = "claude-sonnet-4-6";
   const { db, id, job, run } = await setupJob(t, defaultAllowance, {
     model, implementationRunner: "claude-code",
@@ -216,11 +216,8 @@ it.for(["complete", "truncated", "decreasing output"])("Claude worker accounts f
           input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 30, output_tokens: 1,
         },
       } },
-      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: mode === "missing usage" ? {} : { input_tokens: 12, output_tokens: 5 } },
     ];
-    if (mode === "decreasing output") {
-      events.splice(1, 0, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 100 } });
-    }
     return streamEvents(...events, ...(mode !== "truncated" ? [{ type: "message_stop" }] : []));
   });
   vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -240,7 +237,7 @@ it.for(["complete", "truncated", "decreasing output"])("Claude worker accounts f
   expect((await send(job.id)).status).toBe(mode === "complete" ? 200 : 422);
   expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject(
     mode === "complete"
-      ? { status: "running", spent_tokens: 65, stages: { implementation: { input_tokens: 60, cached_tokens: 30, output_tokens: 5 } } }
+      ? { status: "running", spent_tokens: 67, stages: { implementation: { input_tokens: 62, cached_tokens: 30, output_tokens: 5 } } }
       : { status: "stopped", spent_tokens: 0 },
   );
   expect(upstream).toHaveBeenCalledOnce();
