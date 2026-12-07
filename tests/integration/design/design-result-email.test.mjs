@@ -139,8 +139,8 @@ test("manual scope handoff needs no email, while a verified revision emails the 
   assert.equal(handoff.emails.length, 0);
 
   const revision = transport({ ...published, feedback_scope: "in_scope", status: "completed" });
-  await notifyDesignResult(verification, env, revision.request);
+  await notifyDesignResult(ci, env, revision.request);
   assert.equal(revision.emails.length, 1);
-  assert.match(revision.emails[0].text, /ready for approval/);
+  assert.match(revision.emails[0].text, /CI result: passed/);
   assert.match(revision.emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
 });

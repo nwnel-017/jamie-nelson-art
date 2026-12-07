@@ -104,3 +104,39 @@ test("the live same-repository PR head must match before feedback is recorded", 
   expect(github).toHaveBeenCalledOnce();
   expect(database).toHaveBeenCalledOnce();
 });
+
+test("a PR that advances during reservation fails the revision without dispatching", async () => {
+  preview();
+  const jobId = "22345678-1234-4234-8234-123456789abc";
+  const database = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ state: "available", pr_number: 17 }))
+    .mockResolvedValueOnce(Response.json({ state: "created", job_id: jobId }))
+    .mockResolvedValue(Response.json(null));
+  const pr = (sha: string) =>
+    Response.json({
+      state: "open",
+      head: {
+        ref: `agent/design-${designId}`,
+        sha,
+        repo: { full_name: "owner/repo" },
+      },
+    });
+  const github = vi
+    .fn()
+    .mockResolvedValueOnce(pr(head))
+    .mockResolvedValueOnce(pr("b".repeat(40)));
+  vi.stubGlobal("fetch", github);
+  vi.mocked(serverSupabaseServiceRole).mockReturnValue(
+    createClient("http://localhost:54321", "test-key", {
+      global: { fetch: database },
+    }),
+  );
+
+  await expect(
+    request({ head, feedback: "Adjust the blue" }),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  expect(github).toHaveBeenCalledTimes(2);
+  expect(database).toHaveBeenCalledTimes(3);
+  expect(String(database.mock.calls[2]![0])).toMatch(/record_technical_design_job_dispatch/);
+});
