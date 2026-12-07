@@ -207,10 +207,11 @@ jobs:
         if: needs.publish.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          DESIGN_ID: ${{ inputs.design_id }}
           PR_NUMBER: ${{ needs.publish.outputs.pr_number }}
           HEAD_SHA: ${{ needs.publish.outputs.head_sha }}
           WORKFLOW_REF: ${{ github.ref_name }}
         run: |
-          gh workflow run ci.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
-            -f pr_number="$PR_NUMBER" \
-            -f ref="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"
+          gh workflow run verify-design-pr.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
+            -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" \
+            -f expected_head_sha="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"

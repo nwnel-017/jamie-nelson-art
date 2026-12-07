@@ -27,7 +27,7 @@ const ci = {
   ...implementation,
   id: 13,
   actor: { login: "github-actions[bot]" },
-  path: ".github/workflows/ci.yml",
+  path: ".github/workflows/verify-design-pr.yml",
   display_title: `CI for design PR #17 at ${sha} job ${job}`,
   conclusion: "success",
 };

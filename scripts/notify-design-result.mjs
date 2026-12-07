@@ -37,7 +37,7 @@ async function emailClient(env, jobId, request) {
 
 export async function notifyDesignResult(run, env = process.env, request = fetch, wait) {
   const implementation = run.path === ".github/workflows/implement-design.yml";
-  const ci = run.path === ".github/workflows/ci.yml";
+  const ci = run.path === ".github/workflows/verify-design-pr.yml";
   if (
     (!implementation && !ci) ||
     (ci && run.actor?.login !== "github-actions[bot]") ||
