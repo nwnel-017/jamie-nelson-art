@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests",
-  testMatch: ["e2e/browsing.spec.ts", "integration/browser/**/*.spec.ts"],
+  testMatch: "e2e/browsing.spec.ts",
   use: { baseURL: "http://127.0.0.1:3010", trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [

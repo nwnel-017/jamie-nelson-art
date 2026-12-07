@@ -199,9 +199,9 @@ it("scopes worker authorization to its job and run, then completes after settlin
 it.for(["complete", "truncated", "decreasing output"])("Claude worker accounts for a %s Messages stream", async (mode, t) => {
   const model = "claude-sonnet-4-6";
   const { db, id, job, run } = await setupJob(t, defaultAllowance, {
-    model, implementationRunner: "claude-code", verificationModel: "gpt-5.4",
+    model, implementationRunner: "claude-code",
   });
-  expect(job).toMatchObject({ implementation_runner: "claude-code", model, verification_runner: "codex", verification_model: "gpt-5.4" });
+  expect(job).toMatchObject({ implementation_runner: "claude-code", model });
   const { token } = await authorizeWorker(db, job.id, run);
   const config = { ...responsesConfig, anthropicApiKey: "test-key" };
   const router = createRouter()

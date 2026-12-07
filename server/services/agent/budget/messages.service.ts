@@ -86,10 +86,8 @@ export async function budgetMessages(
   client: SupabaseClient<Database>,
   id: string,
   owner: string,
-  stage: "implementation" | "verification",
   body: Record<string, unknown>,
   beta: string | undefined,
-  workerScope?: string,
   request: typeof fetch = fetch,
 ) {
   const inputBound = positiveTokenCount(config.inputBound);
@@ -123,7 +121,7 @@ export async function budgetMessages(
   }
   const stream = body.stream === true;
   return budgetWorkerCall(
-    client, id, owner, stage, workerScope, allowance(), inputBound, Math.min(requestedOutput, model.max_tokens), stream,
+    client, id, owner, "implementation", undefined, allowance(), inputBound, Math.min(requestedOutput, model.max_tokens), stream,
     (maxTokens) => request("https://api.anthropic.com/v1/messages", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
       headers: {

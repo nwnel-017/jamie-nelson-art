@@ -473,8 +473,6 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
         backendUrl: "https://backend.example",
         model: "test-model",
         implementationRunner: "codex" as const,
-        verificationRunner: "codex" as const,
-        verificationModel: "test-model",
         promptVersion: "image-implementation-v1",
       };
       const originalFetch = globalThis.fetch;
@@ -612,8 +610,6 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       backendUrl: "https://backend.example",
       model: "claude-sonnet-4-5",
       implementationRunner: "claude-code" as const,
-      verificationRunner: "codex" as const,
-      verificationModel: "test-model",
       anthropic: { apiKey: "test-key", inputBound: 1_050_000 },
       promptVersion: "image-implementation-v1",
     };
@@ -667,8 +663,6 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
     assert.equal(job!.status, "queued");
     assert.equal(job!.implementation_runner, "claude-code");
     assert.equal(job!.model, "claude-sonnet-4-5-20250929");
-    assert.equal(job!.verification_runner, "codex");
-    assert.equal(job!.verification_model, "test-model");
     claudeAvailable = false;
     assert.deepEqual(await executeDesignRequest(client, request.id, userId, {
       ...planningConfig, implementationRunner: "codex", model: "replacement-model",
@@ -759,8 +753,6 @@ for (const outcome of ["ready", "failure"] as const) {
       backendUrl: "https://backend.example",
       model: "test-model",
       implementationRunner: "codex" as const,
-      verificationRunner: "codex" as const,
-      verificationModel: "test-model",
       promptVersion: "technical-instructions-v1",
     };
     const originalFetch = globalThis.fetch;
@@ -807,17 +799,6 @@ for (const outcome of ["ready", "failure"] as const) {
           state: "open",
           head: { sha: designSha, ref: `agent/design-${design.id}`, repo: { full_name: config.repository } },
         });
-      if (
-        url.pathname.endsWith("/statuses") &&
-        url.pathname.includes("/commits/")
-      )
-        return json([
-          {
-            context: "design-verification",
-            state: "success",
-            target_url: "https://github.com/owner/repository/actions/runs/900",
-          },
-        ]);
       if (url.pathname.includes("/git/ref/heads/agent/design-"))
         return new Response(null, { status: 404 });
       if (url.pathname.includes("/commits/"))
@@ -826,6 +807,7 @@ for (const outcome of ["ready", "failure"] as const) {
     };
     const completedRun = {
       id: outcome === "ready" ? 900 : 789,
+      actor: { login: "github-actions[bot]" },
       head_sha: "e".repeat(40),
       run_attempt: 1,
       event: "workflow_dispatch",
@@ -860,7 +842,7 @@ for (const outcome of ["ready", "failure"] as const) {
         designSha = implementGallery(claimed);
         await recordTechnicalDesignPublication(client, jobId, worker, { prNumber: 17, head: designSha }, config);
         await finishTechnicalDesignJob(client, jobId, worker);
-        completedRun.display_title = `Verify design PR #17 job ${jobId}`;
+        completedRun.display_title = `CI for design PR #17 at ${designSha} job ${jobId}`;
         await notifyDesignResult(completedRun, notificationEnv, request);
       } else {
         await failTechnicalDesignJob(client, jobId, worker);

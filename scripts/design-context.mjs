@@ -69,29 +69,3 @@ export async function verifyImage(directory) {
   if (createHash('sha256').update(bytes).digest('hex') !== image.sha256) throw new Error('Approved image does not match');
   return image;
 }
-
-// Download only approved storage assets before connecting the isolated browser.
-export async function prepareReviewAssets(directory, context, request = fetch) {
-  const origin = new URL(context.designRequest.design_image).origin;
-  const latest = new Map();
-  for (const answer of context.designRequest.answers) {
-    if (answer.image) latest.set(answer.question_id, answer.image.url);
-  }
-  const assets = [];
-  for (const value of new Set([context.designRequest.design_image, ...latest.values()])) {
-    const url = new URL(value);
-    if (url.origin !== origin || url.username || url.password || url.search || url.hash ||
-        !['/storage/v1/object/public/website_designs/', '/storage/v1/object/public/design_images/'].some(prefix => url.pathname.startsWith(prefix))) throw new Error('Invalid approved asset URL');
-    if (url.href === context.designRequest.design_image) {
-      assets.push({ url: url.href, contentType: 'image/png', body: (await readFile(join(directory, 'design.png'))).toString('base64') });
-      continue;
-    }
-    const bytes = await downloadImage(url, request);
-    const { default: sharp } = await import('sharp');
-    const metadata = await sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata();
-    if (!['png', 'jpeg', 'webp'].includes(metadata.format)) throw new Error('Unsupported approved asset');
-    await sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS }).raw().toBuffer();
-    assets.push({ url: url.href, contentType: `image/${metadata.format}`, body: bytes.toString('base64') });
-  }
-  await writeFile(join(directory, 'review-assets.json'), JSON.stringify(assets));
-}

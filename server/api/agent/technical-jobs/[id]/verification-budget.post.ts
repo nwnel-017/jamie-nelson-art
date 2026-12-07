@@ -3,7 +3,7 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
 import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
-import { readPlanningConnection, requirePlanningPullRequest } from "@server/utils/agent/github/workflow";
+import { readPlanningConfig, requirePlanningPullRequest } from "@server/utils/agent/github/workflow";
 import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
 import { readAgentBody } from "@server/utils/agent/http/read-body";
 import { positiveTokenCount } from "@server/services/agent/budget/budget.service";
@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
   try {
     setHeader(event, "cache-control", "no-store");
     const runtime = useRuntimeConfig(event);
-    const config = readPlanningConnection(runtime);
+    const config = readPlanningConfig(runtime);
     const identity = await requireGitHubWorker(event, config, "verification");
     const id = requireDesignRequestId(event);
     const parsed = schema.safeParse(await readAgentBody(event, 2048, "Invalid verification budget action."));

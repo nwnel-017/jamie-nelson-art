@@ -19,8 +19,6 @@ export interface PlanningConnection {
 export interface PlanningConfig extends PlanningConnection {
   model: string;
   implementationRunner: Runner;
-  verificationRunner: Runner;
-  verificationModel: string;
   anthropic?: { apiKey: string; inputBound: string | number };
   promptVersion: string;
 }
@@ -35,8 +33,6 @@ interface RuntimePlanningConfig {
   planningCodexModel: string;
   implementationRunner?: string;
   implementationModel?: string;
-  verificationRunner?: string;
-  verificationModel?: string;
   anthropicApiKey?: string;
   planningInputTokenBound?: string | number;
 }
@@ -105,39 +101,29 @@ export function readPlanningConfig(config: RuntimePlanningConfig): PlanningConfi
   const result = z.object({
     model,
     implementationRunner: runner,
-    verificationRunner: runner,
-    verificationModel: model,
   }).superRefine((selection, context) => {
-    for (const [field, selectedRunner, selectedModel] of [
-      ["model", selection.implementationRunner, selection.model],
-      ["verificationModel", selection.verificationRunner, selection.verificationModel],
-    ] as const) {
-      if ((selectedRunner === "claude-code") !== selectedModel.startsWith("claude-")) {
-        context.addIssue({ code: "custom", path: [field], message: "Invalid runner/model configuration" });
-      }
-      if (selectedRunner === "claude-code" && !anthropicApiKey) {
-        context.addIssue({ code: "custom", path: ["anthropicApiKey"], message: "Missing Anthropic API key" });
-      }
+    const usesClaude = selection.implementationRunner === "claude-code";
+    if (usesClaude !== selection.model.startsWith("claude-")) {
+      context.addIssue({ code: "custom", path: ["model"], message: "Invalid runner/model configuration" });
+    }
+    if (usesClaude && !anthropicApiKey) {
+      context.addIssue({ code: "custom", path: ["anthropicApiKey"], message: "Missing Anthropic API key" });
     }
   }).safeParse({
     model: implementationModel,
     implementationRunner: config.implementationRunner || "codex",
-    verificationRunner: config.verificationRunner || "codex",
-    verificationModel: config.verificationModel || config.planningCodexModel || implementationModel,
   });
   if (!result.success) {
     const environmentNames: Record<string, string> = {
       model: config.implementationModel ? "NUXT_IMPLEMENTATION_MODEL" : "NUXT_PLANNING_CODEX_MODEL",
       implementationRunner: "NUXT_IMPLEMENTATION_RUNNER",
-      verificationRunner: "NUXT_VERIFICATION_RUNNER",
-      verificationModel: "NUXT_VERIFICATION_MODEL",
       anthropicApiKey: "NUXT_ANTHROPIC_API_KEY",
     };
     invalidPlanningConfig([...new Set(result.error.issues.map(
       (issue) => environmentNames[String(issue.path[0])] ?? "planning configuration",
     ))]);
   }
-  const usesClaude = [result.data.implementationRunner, result.data.verificationRunner].includes("claude-code");
+  const usesClaude = result.data.implementationRunner === "claude-code";
   return {
     ...connection,
     ...result.data,

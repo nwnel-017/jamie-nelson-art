@@ -22,6 +22,8 @@ Use these selections as task context alongside the instructions and image. A
 category does not specify which pages or changes are intended. Ask for clarification
 when the selections and instructions conflict; do not silently expand the scope.
 
+For a desktop-only reference, ask about smaller screens only when adapting the design requires a significant decision, such as changing what navigation or content is available. Otherwise use the site’s existing responsive patterns.
+
 Review the request in this order:
 1. Read the instructions and inspect the image together. Identify the requested
    outcome, explicitly specified details, and relevant details clearly visible

@@ -87,9 +87,6 @@ export async function executeDesignRequest(
   if (existing) return implementationResponse(existing, request.draft.version);
 
   const model = await resolveRunnerModel(config.implementationRunner, config.model, config.anthropic);
-  const verificationModel = config.verificationRunner === config.implementationRunner && config.verificationModel === config.model
-    ? model
-    : await resolveRunnerModel(config.verificationRunner, config.verificationModel, config.anthropic);
   const repositorySha = await resolvePlanningCommit(config, id);
   const { created, job } = await reserveTechnicalDesignJob(supabase, {
     requestId: id,
@@ -98,8 +95,6 @@ export async function executeDesignRequest(
     promptVersion: config.promptVersion,
     model,
     implementationRunner: config.implementationRunner,
-    verificationRunner: config.verificationRunner,
-    verificationModel,
   });
   if (!created) return implementationResponse(job, request.draft.version);
   let runId: string;

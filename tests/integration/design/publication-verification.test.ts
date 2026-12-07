@@ -19,7 +19,7 @@ import { publishDesign } from "../../../scripts/publish-design.mjs";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const workflow = (name: string) =>
   parse(readFileSync(join(root, `.github/workflows/${name}.yml`), "utf8"));
-const verification = workflow("verify-design-pr");
+const ci = workflow("verify-design-pr");
 const implementation = workflow("implement-design");
 const design = "12345678-1234-4234-8234-123456789abc";
 const jobId = "12345678-1234-4234-8234-123456789abd";
@@ -90,7 +90,6 @@ if (args[0] === 'workflow' && process.env.FAIL_DISPATCH === 'true') process.exit
           WORKFLOW_REF: "trusted-workflows",
           GITHUB_REPOSITORY: "owner/repo",
           GITHUB_RUN_ID: "123",
-          CONTEXT_RUN_ID: "123",
           EXISTING_PR: "17",
           GITHUB_OUTPUT: output,
           ...env,
@@ -150,7 +149,7 @@ if (args[0] === 'workflow' && process.env.FAIL_DISPATCH === 'true') process.exit
       PR_NUMBER: String(published.prNumber),
       ...env,
     });
-    if (dispatched.status !== 0) throw new Error("Verification dispatch failed.");
+    if (dispatched.status !== 0) throw new Error("CI dispatch failed.");
     return published.head;
   };
   return { directory, remote, source, output, run, patch, calls, publish, recorded };
@@ -171,15 +170,14 @@ const assertDispatch = (args: Call, sha: string) => {
   for (const [key, value] of Object.entries({
     pr_number: "17",
     design_id: design,
-    context_run_id: "123",
     expected_head_sha: sha,
     job_id: jobId,
   }))
     assert.equal(field(args, key), value, key);
 };
 
-describe("design publication and verification handoff", () => {
-  test("verification dispatch follows authoritative implementation reporting", () => {
+describe("design publication and CI handoff", () => {
+  test("CI dispatch follows authoritative implementation reporting", () => {
     const steps = implementation.jobs.report.steps;
     const report = steps.findIndex((step: { run?: string }) => step.run?.endsWith(" result"));
     const dispatch = steps.findIndex((step: { run?: string }) => step.run?.includes("gh workflow run"));
@@ -187,8 +185,8 @@ describe("design publication and verification handoff", () => {
     assert.match(steps[dispatch].if, /needs.publish.result == 'success'/);
   });
 
-  test("verification binds the expected commit to the dispatch input", () => {
-    const validation = verification.jobs.pr.steps.find(
+  test("CI binds the expected commit to the dispatch input", () => {
+    const validation = ci.jobs.pr.steps.find(
       (step: { id: string }) => step.id === "pr",
     );
     assert.equal(
@@ -197,14 +195,14 @@ describe("design publication and verification handoff", () => {
     );
   });
 
-  test("publishes the implementation and records failed verification without another dispatch", async (t) => {
+  test("publishes the implementation and dispatches CI once", async (t) => {
     const { remote, source, output, run, calls, publish, recorded } = fixture(t);
     const originalMaster = git(remote, "rev-parse", "refs/heads/master");
     const initial = await publish();
     assert.deepEqual(recorded, [{ status: "published", prNumber: 17, head: initial }]);
     assert.equal(git(remote, "rev-parse", `${initial}^`), originalMaster);
     assertDispatch(dispatches(calls())[0]!, initial);
-    const validate = verification.jobs.pr.steps.find(
+    const validate = ci.jobs.pr.steps.find(
       (step: { id: string }) => step.id === "pr",
     ).run;
     assert.equal(
@@ -215,31 +213,12 @@ describe("design publication and verification handoff", () => {
       readFileSync(output, "utf8"),
       new RegExp(`head_sha=${initial}`),
     );
-    const status = verification.jobs["verification-status"].steps.find(
-      (step: { id: string }) => step.id === "status",
-    ).run;
-    assert.equal(
-      run(status, {
-        HEAD_SHA: initial,
-        READY_RESULT: "failure",
-        GITHUB_SERVER_URL: "https://github.com",
-        GITHUB_STEP_SUMMARY: output,
-      }).status,
-      1,
-    );
-    assert.ok(
-      calls().some(
-        (args) =>
-          args.includes(`repos/owner/repo/statuses/${initial}`) &&
-          args.includes("state=failure"),
-      ),
-    );
     assert.equal(git(remote, "rev-parse", `refs/heads/${branch}`), initial);
     assert.equal(dispatches(calls()).length, 1);
     assert.equal(
       git(remote, "rev-parse", "refs/heads/master"),
       originalMaster,
-      "Implementation and verification must leave master untouched",
+      "Implementation and CI must leave master untouched",
     );
     assert.equal(
       calls().some((args) => args[0] === "pr" && args[1] === "merge"),
@@ -248,7 +227,7 @@ describe("design publication and verification handoff", () => {
     assert.equal(git(source, "status", "--porcelain"), "");
   });
 
-  test("keeps the recorded PR and commit when verification cannot be dispatched", async (t) => {
+  test("keeps the recorded PR and commit when CI cannot be dispatched", async (t) => {
     const { publish, remote, recorded } = fixture(t);
     await assert.rejects(publish({ FAIL_DISPATCH: "true" }));
     const head = git(remote, "rev-parse", `refs/heads/${branch}`);
@@ -274,11 +253,11 @@ describe("design publication and verification handoff", () => {
   });
 
   test(
-    "rejects verification dispatched for an earlier PR commit",
+    "rejects CI dispatched for an earlier PR commit",
     async (t) => {
       const { run, publish } = fixture(t);
       const head = await publish();
-      const validate = verification.jobs.pr.steps.find(
+      const validate = ci.jobs.pr.steps.find(
         (step: { id: string }) => step.id === "pr",
       ).run;
       assert.notEqual(

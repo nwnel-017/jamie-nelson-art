@@ -24,6 +24,6 @@ export default defineEventHandler(async (event) => {
       apiKey: config.anthropicApiKey,
       inputBound: config.planningInputTokenBound,
       outputCap: config.aiMaxOutputTokens,
-    }, client, job.design_request_id, owner, "implementation", body, getHeader(event, "anthropic-beta"));
+    }, client, job.design_request_id, owner, body, getHeader(event, "anthropic-beta"));
   } catch (error) { throw agentRequestError(error, "Implementation inference stopped."); }
 });

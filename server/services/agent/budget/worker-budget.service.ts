@@ -91,7 +91,7 @@ export async function authorizeVerification(client: SupabaseClient<Database>, jo
   const { job } = await verificationBudget(client, jobId, run, "authorize", inputBound);
   const token = await new SignJWT({ ...run }).setProtectedHeader({ alg: "HS256" })
     .setSubject(jobId).setAudience("design-verification").setIssuedAt().setExpirationTime("1h").sign(signingKey());
-  return { token: Buffer.from(token).toString("base64url"), model: job.verification_model ?? job.model, runner: job.verification_runner };
+  return { token: Buffer.from(token).toString("base64url"), model: job.model };
 }
 
 export async function verifyVerification(token: string, jobId: string): Promise<VerificationScope> {

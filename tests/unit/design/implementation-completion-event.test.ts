@@ -18,8 +18,6 @@ const config: PlanningConfig = {
   promptVersion: "image-implementation-v1",
   model: "configured-model",
   implementationRunner: "codex",
-  verificationRunner: "codex",
-  verificationModel: "configured-model",
 };
 
 const unauthorized = (error: unknown) =>

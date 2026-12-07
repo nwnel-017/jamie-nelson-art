@@ -63,8 +63,6 @@ export default defineNuxtConfig({
     planningCodexModel: "",
     implementationRunner: "",
     implementationModel: "",
-    verificationRunner: "",
-    verificationModel: "",
     anthropicApiKey: "",
     planningInputTokenBound: "",
     planningGithubWebhookSecret: "",

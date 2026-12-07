@@ -37,8 +37,6 @@ export async function reserveTechnicalDesignJob(
     promptVersion: string;
     model: string;
     implementationRunner?: PlanningConfig["implementationRunner"];
-    verificationRunner?: PlanningConfig["verificationRunner"];
-    verificationModel?: string;
   },
 ): Promise<{ created: boolean; job: TechnicalDesignJob }> {
   const { data, error } = await supabase.rpc("reserve_technical_design_job", {
@@ -48,8 +46,6 @@ export async function reserveTechnicalDesignJob(
     p_prompt_version: input.promptVersion,
     p_model: input.model,
     p_implementation_runner: input.implementationRunner,
-    p_verification_runner: input.verificationRunner,
-    p_verification_model: input.verificationModel,
   });
   if (error)
     throw new HandoffError(500, "Could not reserve a design implementation job.");

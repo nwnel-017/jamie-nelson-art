@@ -1,5 +1,5 @@
 name: Verify design pull request
-run-name: "Verify design PR #${{ inputs.pr_number }} job ${{ inputs.job_id }}"
+run-name: "CI for design PR #${{ inputs.pr_number }} at ${{ inputs.expected_head_sha }} job ${{ inputs.job_id }}"
 
 on:
   workflow_dispatch:
@@ -17,22 +17,10 @@ on:
         required: true
         type: string
       expected_head_sha:
-        description: Exact PR commit associated with this verification request
+        description: Exact PR commit associated with this CI request
         required: true
         type: string
-      context_run_id:
-        description: Trusted implementation run containing the approved context
-        required: true
-        type: string
-
 permissions: {}
-
-env:
-  TECHNICAL_JOBS_BACKEND_URL: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}
-  TECHNICAL_JOB_ID: ${{ inputs.job_id }}
-  EXPECTED_SHA: ${{ inputs.expected_head_sha }}
-  CONTEXT_RUN_ID: ${{ inputs.context_run_id }}
-  PR_NUMBER: ${{ inputs.pr_number }}
 
 concurrency:
   group: design-verification-${{ inputs.design_id }}
@@ -47,7 +35,6 @@ jobs:
       pull-requests: read
     outputs:
       head_sha: ${{ steps.pr.outputs.head_sha }}
-      base_ref: ${{ steps.pr.outputs.base_ref }}
     steps:
       - name: Validate request and resolve current PR head
         id: pr
@@ -63,11 +50,9 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo' <<<"$pr" > /dev/null
           ref=$(jq -r .head.ref <<<"$pr")
           sha=$(jq -r .head.sha <<<"$pr")
-          base=$(jq -r .base.ref <<<"$pr")
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$sha" == "$EXPECTED_SHA" ]] || exit 1
           [[ "$ref" == "agent/design-$DESIGN_ID" && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
           echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "base_ref=$base" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: pr
@@ -76,208 +61,3 @@ jobs:
       contents: read
     with:
       ref: ${{ needs.pr.outputs.head_sha }}
-
-  review:
-    needs: [pr, ci]
-    if: github.run_attempt == 1
-    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-    outputs:
-      findings: ${{ steps.review_result.outputs.findings }}
-    steps:
-      - name: Check out trusted reviewer prompt and schema
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.sha }}
-          path: control
-          persist-credentials: false
-      - name: Check out PR source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ needs.pr.outputs.head_sha }}
-          path: source
-          fetch-depth: 0
-          persist-credentials: false
-          submodules: false
-          lfs: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-      - name: Retrieve approved context from trusted implementation run
-        working-directory: control
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT_RUN_ID: ${{ inputs.context_run_id }}
-          JOB_ID: ${{ inputs.job_id }}
-          DESIGN_ID: ${{ inputs.design_id }}
-          WORKFLOW_REF: ${{ github.ref_name }}
-        run: node scripts/fetch-design-context.mjs
-      - name: Install trusted browser tools
-        working-directory: control
-        run: |
-          npm ci
-      - name: Build fixture app inside an isolated container
-        run: |
-          docker build --file control/scripts/design-browser.Dockerfile \
-            --build-context fixtures=control/tests/helpers \
-            --tag design-review-app source
-      - name: Build trusted browser image
-        run: docker build --file control/scripts/design-browser-tools.Dockerfile --tag design-review-browser control
-      - name: Start isolated fixture app
-        run: |
-          trap '
-            if [ "$?" -ne 0 ]; then
-              for container in design-review-app design-review-browser design-review-proxy; do
-                echo "Startup logs for $container"
-                docker logs --tail 200 "$container" || true
-              done
-            fi
-          ' EXIT
-          docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated design-review
-          docker run --detach --name design-review-app --network design-review \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=256m design-review-app
-          docker run --detach --name design-review-browser --network container:design-review-app \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=512m design-review-browser
-          docker run --detach --name design-review-proxy --network bridge \
-            --read-only --cap-drop ALL --security-opt no-new-privileges --user node \
-            --publish 127.0.0.1:3010:3010 --publish 127.0.0.1:54399:54399 --publish 127.0.0.1:9222:9222 \
-            public.ecr.aws/docker/library/node:22-bookworm-slim \
-            node --input-type=module -e "$(cat control/scripts/design-browser-proxy.mjs)"
-          docker network connect design-review design-review-proxy
-          for attempt in {1..30}; do
-            app=1; browser=1
-            curl --fail --silent --show-error --max-time 2 http://127.0.0.1:3010/artworks/gallery > /dev/null && app=0
-            curl --fail --silent --show-error --max-time 2 http://127.0.0.1:9222/json/version > /dev/null && browser=0
-            if [[ "$app" = 0 && "$browser" = 0 ]]; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-      - name: Prepare isolated Codex config and review prompt
-        working-directory: control
-        env:
-          BASE_REF: ${{ needs.pr.outputs.base_ref }}
-          DESIGN_ID: ${{ inputs.design_id }}
-        run: |
-          node scripts/prepare-design-review.mjs
-      - name: Authorize review spending
-        id: budget
-        run: node control/scripts/technical-design-job-worker.mjs verification-authorize
-      - name: Run read-only implementation review
-        id: codex
-        if: steps.budget.outputs.runner == 'codex'
-        uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
-        with:
-          allow-bot-users: github-actions[bot]
-          openai-api-key: ${{ steps.budget.outputs.token }}
-          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/verification-responses
-          codex-version: "0.169.0"
-          working-directory: ${{ github.workspace }}/source
-          codex-home: ${{ runner.temp }}/review-codex-home
-          sandbox: read-only
-          safety-strategy: drop-sudo
-          model: ${{ steps.budget.outputs.model }}
-          prompt-file: ${{ runner.temp }}/implementation-review-prompt.txt
-          output-schema-file: ${{ github.workspace }}/control/.github/codex/implementation-review.schema.json
-          output-file: ${{ runner.temp }}/implementation-review.json
-          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
-      - name: Install Claude Code
-        if: steps.budget.outputs.runner == 'claude-code'
-        run: |
-          npm install --prefix "$RUNNER_TEMP/claude" --ignore-scripts --include=optional --no-audit --no-fund @anthropic-ai/claude-code@2.1.334
-          node "$RUNNER_TEMP/claude/node_modules/@anthropic-ai/claude-code/install.cjs"
-          "$RUNNER_TEMP/claude/node_modules/.bin/claude" --version
-      - name: Run read-only implementation review with Claude Code
-        id: claude
-        if: steps.budget.outputs.runner == 'claude-code'
-        env:
-          DESIGN_MODEL: ${{ steps.budget.outputs.model }}
-          ANTHROPIC_AUTH_TOKEN: ${{ steps.budget.outputs.token }}
-        run: |
-          set -o pipefail
-          readonly_mount="$GITHUB_WORKSPACE/source"
-          sudo mount -o bind,ro "$readonly_mount" "$readonly_mount"
-          trap 'cd "$GITHUB_WORKSPACE"; sudo umount "$readonly_mount"' EXIT
-          cd source
-          node ../control/scripts/claude-design-input.mjs "$RUNNER_TEMP/implementation-review-prompt.txt" "$RUNNER_TEMP/technical-design-job/design.png" |
-          env -i PATH="$PATH" HOME="$RUNNER_TEMP/claude" \
-            ANTHROPIC_AUTH_TOKEN="$ANTHROPIC_AUTH_TOKEN" \
-            ANTHROPIC_BASE_URL="${TECHNICAL_JOBS_BACKEND_URL%/}/api/agent/technical-jobs/$TECHNICAL_JOB_ID/verification" \
-            ANTHROPIC_DEFAULT_HAIKU_MODEL="$DESIGN_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$DESIGN_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$DESIGN_MODEL" \
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 ENABLE_TOOL_SEARCH=false \
-            "$RUNNER_TEMP/claude/node_modules/.bin/claude" -p --model "$DESIGN_MODEL" \
-            --restricted --disable-slash-commands --permission-mode dontAsk --strict-mcp-config \
-            --no-session-persistence --system-prompt-file "$RUNNER_TEMP/review-system-prompt.txt" \
-            --tools Read,Glob,Grep --allowedTools 'Read,Glob,Grep,mcp__playwright__*' \
-            --mcp-config "$RUNNER_TEMP/review-browser.json" \
-            --json-schema "$(cat ../control/.github/codex/implementation-review.schema.json)" \
-            --input-format stream-json --output-format stream-json --verbose > "$RUNNER_TEMP/claude-result.jsonl"
-          jq -se 'map(select(.type == "result")) | last | select(.subtype == "success" and .is_error == false) | .structured_output | objects' \
-            "$RUNNER_TEMP/claude-result.jsonl" > "$RUNNER_TEMP/implementation-review.json"
-      - name: Check authoritative review usage
-        if: always() && steps.budget.outcome == 'success'
-        run: node control/scripts/technical-design-job-worker.mjs verification-complete
-      - name: Decide review outcome
-        id: review_result
-        if: always() && (steps.codex.outcome == 'success' || steps.claude.outcome == 'success')
-        working-directory: control
-        env:
-          EXPECTED_SHA: ${{ needs.pr.outputs.head_sha }}
-        run: node scripts/design-review-result.mjs
-      - name: Retain browser inspection evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: design-inspection-${{ needs.pr.outputs.head_sha }}-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/inspection-report.md
-            ${{ runner.temp }}/browser-evidence
-            ${{ runner.temp }}/browser-audit.jsonl
-          if-no-files-found: ignore
-          retention-days: 30
-
-  verification-status:
-    needs: [pr, ci, review]
-    if: always() && github.run_attempt == 1 && needs.pr.outputs.head_sha != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      statuses: write
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        id: control
-        if: needs.ci.result == 'success' && needs.review.result == 'success' && needs.review.outputs.findings == '0'
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Verify current PR head and settled review usage
-        id: ready
-        if: steps.control.outcome == 'success'
-        run: node scripts/technical-design-job-worker.mjs verification-complete
-      - name: Publish verification status on the exact reviewed commit
-        id: status
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.pr.outputs.head_sha }}
-          READY_RESULT: ${{ steps.ready.outcome }}
-        run: |
-          state=failure
-          description="Design verification needs developer attention"
-          if [[ "$READY_RESULT" == success ]]; then
-            state=success
-            description="Design verification passed"
-          fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
-            -f state="$state" -f context=design-verification \
-            -f description="$description" \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          if [[ "$state" == failure ]]; then
-            echo "$description" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
