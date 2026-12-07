@@ -145,3 +145,15 @@ test("GitHub read failure leaves the outcome retryable", async () => {
   }), /HTTP 503/);
   assert.equal(emails.length, 0);
 });
+
+test("manual scope handoff needs no email, while a verified revision emails the same PR", async () => {
+  const handoff = transport({ feedback_scope: "out_of_scope" });
+  assert.equal(await notifyDesignResult(implementation, env, handoff.request), null);
+  assert.equal(handoff.emails.length, 0);
+
+  const revision = transport({ ...published, feedback_scope: "in_scope", status: "completed" });
+  await notifyDesignResult(verification, env, revision.request);
+  assert.equal(revision.emails.length, 1);
+  assert.match(revision.emails[0].text, /ready for approval/);
+  assert.match(revision.emails[0].text, /https:\/\/github.com\/owner\/repo\/pull\/17/);
+});

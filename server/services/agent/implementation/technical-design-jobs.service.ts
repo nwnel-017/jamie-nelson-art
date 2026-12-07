@@ -21,6 +21,7 @@ export async function getTechnicalDesignJobForDraft(
     .from("technical_design_jobs")
     .select("*")
     .eq("design_analysis_id", analysisId)
+    .eq("revision", 0)
     .maybeSingle();
   if (error)
     throw new HandoffError(500, "Could not load the design implementation job.");
@@ -105,8 +106,9 @@ export async function claimTechnicalDesignJob(
   });
   if (error)
     throw new HandoffError(500, "Could not claim the design implementation job.");
-  return data as {
+  const claim = data as {
     claimed: boolean;
+    previewPrNumber?: number;
     job?: TechnicalDesignJob;
     designRequest?: {
       id: string;
@@ -119,6 +121,17 @@ export async function claimTechnicalDesignJob(
       answers: Json;
     };
   };
+  if (claim.claimed && claim.job?.preview_job_id) {
+    const { data: preview, error: previewError } = await supabase
+      .from("technical_design_jobs")
+      .select("published_pr_number")
+      .eq("id", claim.job.preview_job_id)
+      .single();
+    if (previewError || !preview?.published_pr_number)
+      throw new HandoffError(500, "Could not load the original design pull request.");
+    claim.previewPrNumber = preview.published_pr_number;
+  }
+  return claim;
 }
 
 export async function finishTechnicalDesignJob(

@@ -9,7 +9,13 @@ const source = path.join(process.env.GITHUB_WORKSPACE, "source");
 const directory = path.join(temporary, "technical-design-job");
 const context = await loadContext(directory, process.env.DESIGN_ID);
 const image = await verifyImage(directory);
-const approved = JSON.stringify(context.designRequest);
+const feedback = context.job?.feedback;
+const instructions = feedback
+  ? IMPLEMENTATION_REVIEW_PROMPT + "\nCheck that the revision addresses the in-scope feedback and preserves the approved requirements. A requested refinement can differ from the reference image where the approved requirements allow it."
+  : IMPLEMENTATION_REVIEW_PROMPT;
+const approved = JSON.stringify(feedback
+  ? { ...context.designRequest, feedback }
+  : context.designRequest);
 const head = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
@@ -19,7 +25,7 @@ fs.mkdirSync(home, { recursive: true });
 fs.writeFileSync(
   path.join(home, "config.toml"),
   [
-    `developer_instructions = ${JSON.stringify(IMPLEMENTATION_REVIEW_PROMPT)}`,
+    `developer_instructions = ${JSON.stringify(instructions)}`,
     'approval_policy = "never"',
     "project_doc_max_bytes = 0",
     'web_search = "disabled"',

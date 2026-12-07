@@ -43,6 +43,7 @@ jobs:
       claimed: ${{ steps.claim.outputs.claimed }}
       repository_sha: ${{ steps.claim.outputs.repository_sha }}
       model: ${{ steps.claim.outputs.model }}
+      preview_pr_number: ${{ steps.claim.outputs.preview_pr_number }}
     steps:
       - name: Check out trusted worker code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -72,10 +73,74 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  scope:
+    needs: claim
+    if: needs.claim.outputs.claimed == 'true' && needs.claim.outputs.preview_pr_number != '' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      in_scope: ${{ steps.decision.outputs.in_scope }}
+    steps:
+      - name: Check out trusted scope prompt
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - name: Check out the preview being revised
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ needs.claim.outputs.repository_sha }}
+          path: source
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: technical-design-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/technical-design-job
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Build scope prompt
+        env:
+          DESIGN_ID: ${{ inputs.design_id }}
+        run: node control/scripts/prepare-design-execution.mjs --scope
+      - name: Authorize scope check spending
+        id: budget
+        run: node control/scripts/technical-design-job-worker.mjs authorize
+      - name: Assess artist feedback before edits
+        id: assess
+        uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675
+        with:
+          openai-api-key: ${{ steps.budget.outputs.token }}
+          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/responses
+          codex-version: "0.169.0"
+          working-directory: ${{ github.workspace }}/source
+          codex-home: ${{ runner.temp }}/technical-design-job/executor-home
+          sandbox: read-only
+          safety-strategy: drop-sudo
+          model: ${{ needs.claim.outputs.model }}
+          prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
+          output-schema: '{"type":"object","properties":{"scope":{"type":"string","enum":["in_scope","out_of_scope","unclear"]}},"required":["scope"],"additionalProperties":false}'
+          output-file: ${{ runner.temp }}/technical-design-job/feedback-scope.json
+          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+      - name: Record the feedback decision
+        id: decision
+        if: always() && steps.budget.outcome == 'success'
+        env:
+          SCOPE_CHECK_RESULT: ${{ steps.assess.outcome }}
+        run: node control/scripts/technical-design-job-worker.mjs feedback-scope
+
   # Apply the instructions in an isolated checkout and export a patch.
   implement:
-    needs: claim
-    if: needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
+    needs: [claim, scope]
+    if: >-
+      !cancelled() && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1 &&
+      (needs.claim.outputs.preview_pr_number == '' ||
+      (needs.scope.result == 'success' && needs.scope.outputs.in_scope == 'true'))
     runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
     permissions:
       contents: read
@@ -182,11 +247,12 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
           BASE_BRANCH: ${{ inputs.base_branch }}
           BASE_SHA: ${{ needs.claim.outputs.repository_sha }}
+          PREVIEW_PR_NUMBER: ${{ needs.claim.outputs.preview_pr_number }}
         run: node ../control/scripts/publish-design.mjs
 
   # Settle implementation before verification can spend from the same budget.
   report:
-    needs: [claim, implement, publish]
+    needs: [claim, scope, implement, publish]
     if: always() && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
     runs-on: ubuntu-latest
     permissions:
@@ -200,6 +266,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Save the implementation outcome through the backend
+        if: needs.scope.outputs.in_scope != 'false'
         env:
           TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.publish.result }}
         run: node scripts/technical-design-job-worker.mjs result

@@ -2,7 +2,7 @@
 // It claims a queued job, prepares the approved context and image, and reports
 // the implementation handoff. Publishing and verification run separately.
 
-import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -115,6 +115,11 @@ export function validateClaim(result, jobId) {
     !SHA.test(result.job.repository_sha) ||
     result.job.prompt_version !== PROMPT_VERSION ||
     !MODEL.test(result.job.model) ||
+    (result.job.preview_job_id && (
+      !UUID.test(result.job.preview_job_id) ||
+      !Number.isSafeInteger(result.previewPrNumber) || result.previewPrNumber < 1 ||
+      typeof result.job.feedback !== "string" || !result.job.feedback.trim() || result.job.feedback.length > 8000
+    )) ||
     !result.designRequest ||
     typeof result.designRequest !== "object" ||
     Array.isArray(result.designRequest)
@@ -144,7 +149,7 @@ export async function claimJob(env = process.env, request = fetch) {
     );
     await appendFile(
       required(env, "GITHUB_OUTPUT"),
-      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\n`,
+      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\npreview_pr_number=${result.previewPrNumber ?? ""}\n`,
     );
   } else {
     await appendFile(required(env, "GITHUB_OUTPUT"), "claimed=false\n");
@@ -189,6 +194,22 @@ export async function recordPublication({ prNumber, head }, env = process.env, r
   await backendPost(workerContext(env), "result", { status: "published", prNumber, head }, env, request);
 }
 
+export async function reportFeedbackScope(env = process.env, request = fetch) {
+  const context = workerContext(env);
+  let scope = "unavailable";
+  if (env.SCOPE_CHECK_RESULT === "success") {
+    const decision = await readFile(join(context.directory, "feedback-scope.json"), "utf8").catch(() => "");
+    try {
+      const verdict = JSON.parse(decision).scope;
+      if (["in_scope", "out_of_scope", "unclear"].includes(verdict)) scope = verdict;
+    } catch {
+      // An unreadable or missing decision requires developer review.
+    }
+  }
+  await backendPost(context, "result", { status: "feedback_scope", scope }, env, request);
+  await appendFile(required(env, "GITHUB_OUTPUT"), `in_scope=${scope === "in_scope"}\n`);
+}
+
 // Completion remains an implementation handoff outcome.
 export async function reportResult(env = process.env, request = fetch) {
   const context = workerContext(env);
@@ -205,6 +226,7 @@ if (
     claim: claimJob,
     prepare: prepareContext,
     result: reportResult,
+    "feedback-scope": reportFeedbackScope,
     authorize: authorizeBudget,
     complete: completeBudget,
     "verification-authorize": () => verificationAction("authorize"),

@@ -72,7 +72,7 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
   const jobId = identity.at(-1);
   const emailState = await emailClient(env, jobId, request);
   let state = await emailState("read");
-  if (state.email_sent_at) return null;
+  if (state.email_sent_at || (state.feedback_scope && state.feedback_scope !== "in_scope")) return null;
   if (implementation && state.github_run_id && state.github_run_id !== String(run.id)) return null;
 
   const number = state.published_pr_number;

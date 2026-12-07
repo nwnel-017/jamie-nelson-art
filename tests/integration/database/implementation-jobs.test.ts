@@ -857,3 +857,156 @@ for (const outcome of ["ready", "failure"] as const) {
     }
   });
 }
+
+test.each(["in_scope", "out_of_scope", "unclear"])(
+  "current preview feedback reserves only one job and honors scope verdict %s",
+  async (verdict) => {
+    const client = localClient();
+    const userId = `preview-feedback-${randomUUID()}`;
+    const design = await createDesignRequest(client, userId);
+    const initialHead = "a".repeat(40);
+    const revisedHead = "b".repeat(40);
+    const run = { runId: String(Date.now()) + "8", runAttempt: 1 };
+    const feedback = (head: string, message?: string) =>
+      client
+        .rpc("submit_preview_feedback", {
+          p_design_id: design.id,
+          p_head: head,
+          p_feedback: message ?? null,
+        })
+        .then(({ data, error }) => {
+          assert.ifError(error);
+          return data as { state: string; job_id?: string };
+        });
+    try {
+      const ready = await createReadyDraft(client, design.id, userId);
+      const { job } = await reserveTechnicalDesignJob(client, {
+        requestId: design.id,
+        userId,
+        repositorySha: initialHead,
+        model: "gpt-5.4",
+        promptVersion: "image-implementation-v1",
+      });
+      await claimTechnicalDesignJob(client, job.id, run);
+      await settleImplementation(client, design.id, userId);
+      const publish = async (
+        jobId: string,
+        workflow: typeof run,
+        head: string,
+      ) => {
+        const { data, error } = await client.rpc(
+          "record_technical_design_publication",
+          {
+            p_job_id: jobId,
+            p_run_id: workflow.runId,
+            p_run_attempt: 1,
+            p_pr_number: 17,
+            p_head_sha: head,
+          },
+        );
+        assert.ifError(error);
+        assert.equal(data, true);
+        await finishTechnicalDesignJob(client, jobId, workflow);
+        await saveResultEmail(client, jobId, {
+          outcome: "ready",
+          message: {
+            from: "from@example.test",
+            to: ["artist@example.test"],
+            subject: "Ready",
+            html: "Ready",
+            text: "Ready",
+          },
+        });
+      };
+      assert.equal(
+        (await feedback(initialHead, "Adjust the blue")).state,
+        "stale",
+      );
+      await publish(job.id, run, initialHead);
+      assert.equal((await feedback(initialHead, "  ")).state, "invalid");
+      assert.equal(
+        (await feedback(revisedHead, "Adjust the blue")).state,
+        "stale",
+      );
+      const submissions = await Promise.all([
+        feedback(initialHead, "Adjust the blue"),
+        feedback(initialHead, "Adjust the blue"),
+      ]);
+      assert.deepEqual(submissions.map(({ state }) => state).sort(), [
+        "created",
+        "received",
+      ]);
+      const revisionId = submissions.find(
+        ({ state }) => state === "created",
+      )!.job_id!;
+      assert.equal(
+        (await getTechnicalDesignJobForDraft(client, ready.draft!.id))?.id,
+        job.id,
+      );
+      const revisedRun = { runId: run.runId + "1", runAttempt: 1 };
+      const claim = await claimTechnicalDesignJob(
+        client,
+        revisionId,
+        revisedRun,
+      );
+      assert.equal(claim.job?.repository_sha, initialHead);
+      assert.equal(claim.job?.design_analysis_id, job.design_analysis_id);
+      assert.equal(claim.job?.design_request_id, design.id);
+      assert.equal(claim.job?.feedback, "Adjust the blue");
+      const unapproved = await client.rpc(
+        "record_technical_design_publication",
+        {
+          p_job_id: revisionId,
+          p_run_id: revisedRun.runId,
+          p_run_attempt: 1,
+          p_pr_number: 17,
+          p_head_sha: revisedHead,
+        },
+      );
+      assert.ifError(unapproved.error);
+      assert.equal(unapproved.data, false);
+      const scope = await client.rpc("record_preview_feedback_scope", {
+        p_job_id: revisionId,
+        p_run_id: revisedRun.runId,
+        p_run_attempt: 1,
+        p_scope: verdict,
+      });
+      assert.ifError(scope.error);
+      assert.equal(scope.data, true);
+      if (verdict !== "in_scope") {
+        assert.equal((await feedback(initialHead)).state, "manual_review");
+        const review = await client
+          .from("technical_design_jobs")
+          .select("feedback, feedback_scope, error, published_head_sha")
+          .eq("id", revisionId)
+          .single();
+        assert.ifError(review.error);
+        assert.equal(review.data!.feedback, "Adjust the blue");
+        assert.equal(review.data!.feedback_scope, verdict);
+        assert.ok(review.data!.error);
+        assert.equal(review.data!.published_head_sha, null);
+        return;
+      }
+      await settleImplementation(client, design.id, userId);
+      const budget = await client
+        .from("design_budgets")
+        .select("spent_tokens")
+        .eq("design_request_id", design.id)
+        .single();
+      assert.ifError(budget.error);
+      assert.equal(budget.data!.spent_tokens, 30);
+      await publish(revisionId, revisedRun, revisedHead);
+      assert.equal(
+        (await feedback(initialHead, "Another change")).state,
+        "stale",
+      );
+      assert.equal(
+        (await feedback(revisedHead, "Another change")).state,
+        "manual_review",
+      );
+      assert.equal((await feedback(revisedHead)).state, "manual_review");
+    } finally {
+      await client.from("design_requests").delete().eq("id", design.id);
+    }
+  },
+);

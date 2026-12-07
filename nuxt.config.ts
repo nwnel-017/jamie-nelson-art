@@ -80,6 +80,10 @@ export default defineNuxtConfig({
 
     public: {
       isVercelPreview: process.env.IS_VERCEL_PREVIEW === "true",
+      designPreviewHead: process.env.VERCEL_ENV === "preview" &&
+        process.env.VERCEL_GIT_COMMIT_REF?.startsWith("agent/design-")
+        ? process.env.VERCEL_GIT_COMMIT_SHA ?? ""
+        : "",
       supabaseUrl: process.env.SUPABASE_URL,
       admin: process.env.ADMIN_EMAIL,
       stripeDomesticShippingId: process.env.STRIPE_SHIPPING_ID_DOMESTIC,

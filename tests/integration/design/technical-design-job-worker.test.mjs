@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import {
   claimJob,
   reportResult,
+  reportFeedbackScope,
   validateClaim,
 } from "../../../scripts/technical-design-job-worker.mjs";
 
@@ -70,7 +71,7 @@ test("direct implementation keeps publishing and backend credentials outside the
     assert.equal(job.steps.find((step) => step.name === "Check out selected execution base").with.ref,
       "${{ needs.claim.outputs.repository_sha }}");
   }
-  assert.deepEqual(jobs.report.needs, ["claim", "implement", "publish"]);
+  assert.deepEqual(jobs.report.needs, ["claim", "scope", "implement", "publish"]);
 });
 test("claim authenticates with dedicated audience and saves exactly the approved snapshot", async (t) => {
   const env = await environment(t);
@@ -144,5 +145,42 @@ test("the implementation model receives no production database credentials or wo
     step.uses?.startsWith("actions/checkout"),
   )) {
     assert.equal(checkout.with["persist-credentials"], false);
+  }
+});
+
+test("scope verdicts are recorded before the workflow can start editing", async (t) => {
+  const env = await environment(t);
+  const dir = join(env.RUNNER_TEMP, "technical-design-job");
+  await mkdir(dir);
+  const output = join(dir, "feedback-scope.json");
+  const workflow = parse(readFileSync(".github/workflows/implement-design.yml", "utf8"));
+  const gate = workflow.jobs.scope.steps.find(step => step.id === "assess");
+  assert.equal(gate.with.sandbox, "read-only");
+  const canEdit = (isRevision, recordedScope) => {
+    const condition = workflow.jobs.implement.if
+      .replace("cancelled()", "false")
+      .replace("needs.claim.outputs.claimed", "'true'")
+      .replace("github.run_attempt", "1")
+      .replace("needs.claim.outputs.preview_pr_number", isRevision ? "'17'" : "''")
+      .replace("needs.scope.result", "'success'")
+      .replace("needs.scope.outputs.in_scope", JSON.stringify(recordedScope));
+    return Function(`return (${condition})`)();
+  };
+  assert.equal(canEdit(false, ""), true);
+  assert.equal(canEdit(true, ""), false);
+
+  for (const [modelOutput, scope] of [
+    [JSON.stringify({ scope: "in_scope" }), "in_scope"],
+    [JSON.stringify({ scope: "out_of_scope" }), "out_of_scope"],
+    [JSON.stringify({ scope: "unclear" }), "unclear"],
+    ["invalid output", "unavailable"],
+  ]) {
+    await writeFile(env.GITHUB_OUTPUT, "");
+    await writeFile(output, modelOutput);
+    const io = transport({ success: true });
+    await reportFeedbackScope({ ...env, SCOPE_CHECK_RESULT: "success" }, io.request);
+    assert.deepEqual(JSON.parse(io.calls[1].options.body), { status: "feedback_scope", scope });
+    const recordedScope = (await readFile(env.GITHUB_OUTPUT, "utf8")).trim().split("=")[1];
+    assert.equal(canEdit(true, recordedScope), scope === "in_scope");
   }
 });

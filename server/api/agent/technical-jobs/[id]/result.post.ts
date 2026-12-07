@@ -24,6 +24,10 @@ const resultSchema = z.discriminatedUnion("status", [
     })
     .strict(),
   z.object({ status: z.literal("failed") }).strict(),
+  z.object({
+    status: z.literal("feedback_scope"),
+    scope: z.enum(["in_scope", "out_of_scope", "unclear", "unavailable"]),
+  }).strict(),
 ]);
 
 export default defineEventHandler(async (event) => {
@@ -43,6 +47,15 @@ export default defineEventHandler(async (event) => {
     const supabase = serverSupabaseServiceRole<Database>(event);
     if (result.data.status === "published") {
       await recordTechnicalDesignPublication(supabase, jobId, worker, result.data, config);
+    } else if (result.data.status === "feedback_scope") {
+      const { data, error } = await supabase.rpc("record_preview_feedback_scope", {
+        p_job_id: jobId,
+        p_run_id: worker.runId,
+        p_run_attempt: worker.runAttempt,
+        p_scope: result.data.scope,
+      });
+      if (error) throw new HandoffError(500, "Could not save the feedback scope decision.");
+      if (!data) throw new HandoffError(409, "This workflow cannot decide the feedback scope.");
     } else if (result.data.status === "completed") {
       await finishTechnicalDesignJob(
         supabase,
