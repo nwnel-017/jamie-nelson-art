@@ -859,7 +859,7 @@ for (const outcome of ["ready", "failure"] as const) {
 }
 
 test.each(["in_scope", "out_of_scope", "unclear"])(
-  "current preview feedback reserves only one job and honors scope verdict %s",
+  "preview feedback allows two automated revisions and honors scope verdict %s",
   async (verdict) => {
     const client = localClient();
     const userId = `preview-feedback-${randomUUID()}`;
@@ -867,6 +867,17 @@ test.each(["in_scope", "out_of_scope", "unclear"])(
     const initialHead = "a".repeat(40);
     const revisedHead = "b".repeat(40);
     const run = { runId: String(Date.now()) + "8", runAttempt: 1 };
+    const deliveries: string[] = [];
+    const notificationEnv = {
+      GITHUB_REPOSITORY: "owner/repository",
+      GH_TOKEN: "github-token",
+      ADMIN_EMAIL: "artist@example.test",
+      RESEND_API_KEY: "test-key",
+      RESEND_FROM_EMAIL: "updates@example.test",
+      TECHNICAL_JOBS_BACKEND_URL: "https://backend.example",
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example/token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-token",
+    };
     const feedback = (head: string, message?: string) =>
       client
         .rpc("submit_preview_feedback", {
@@ -907,16 +918,64 @@ test.each(["in_scope", "out_of_scope", "unclear"])(
         assert.ifError(error);
         assert.equal(data, true);
         await finishTechnicalDesignJob(client, jobId, workflow);
-        await saveResultEmail(client, jobId, {
-          outcome: "ready",
-          message: {
-            from: "from@example.test",
-            to: ["artist@example.test"],
-            subject: "Ready",
-            html: "Ready",
-            text: "Ready",
-          },
-        });
+        const verification = {
+          id: Number(workflow.runId) + 1,
+          run_attempt: 1,
+          event: "workflow_dispatch",
+          status: "completed",
+          head_branch: "master",
+          conclusion: "success",
+          path: ".github/workflows/verify-design-pr.yml",
+          display_title: `Verify design PR #17 job ${jobId}`,
+        };
+        const request = async (input: string, options?: RequestInit) => {
+          const url = new URL(input);
+          if (url.hostname === "oidc.example")
+            return Response.json({ value: "signed-test-identity" });
+          if (url.hostname === "backend.example") {
+            assert.equal(url.pathname, `/api/agent/technical-jobs/${jobId}/email`);
+            const body = JSON.parse(String(options?.body));
+            if (body.action === "save")
+              return Response.json(
+                await saveResultEmail(client, jobId, body.email),
+              );
+            if (body.action === "sent")
+              return Response.json(await markResultEmailSent(client, jobId));
+            return Response.json(await getResultEmail(client, jobId));
+          }
+          if (url.hostname === "api.resend.com") {
+            const message = JSON.parse(String(options?.body));
+            assert.deepEqual(message.to, ["artist@example.test"]);
+            assert.match(message.text, /ready for approval/);
+            assert.match(
+              message.text,
+              /https:\/\/github\.com\/owner\/repository\/pull\/17/,
+            );
+            const key = new Headers(options?.headers).get("Idempotency-Key");
+            assert.ok(key);
+            deliveries.push(key);
+            return Response.json({ id: "sent" });
+          }
+          assert.equal(
+            url.href,
+            `https://api.github.com/repos/owner/repository/commits/${head}/statuses`,
+          );
+          return Response.json([
+            {
+              context: "design-verification",
+              state: "success",
+              target_url: `https://github.com/owner/repository/actions/runs/${verification.id}`,
+            },
+          ]);
+        };
+        assert.equal(
+          await notifyDesignResult(verification, notificationEnv, request),
+          "sent",
+        );
+        assert.equal(
+          await notifyDesignResult(verification, notificationEnv, request),
+          null,
+        );
       };
       assert.equal(
         (await feedback(initialHead, "Adjust the blue")).state,
@@ -1000,11 +1059,72 @@ test.each(["in_scope", "out_of_scope", "unclear"])(
         (await feedback(initialHead, "Another change")).state,
         "stale",
       );
+      assert.equal((await feedback(revisedHead)).state, "available");
+      const secondSubmissions = await Promise.all([
+        feedback(revisedHead, "Another change"),
+        feedback(revisedHead, "Another change"),
+      ]);
+      assert.deepEqual(secondSubmissions.map(({ state }) => state).sort(), [
+        "created",
+        "received",
+      ]);
+      const secondId = secondSubmissions.find(
+        ({ state }) => state === "created",
+      )!.job_id!;
+      const secondRun = { runId: run.runId + "2", runAttempt: 1 };
+      const secondClaim = await claimTechnicalDesignJob(
+        client,
+        secondId,
+        secondRun,
+      );
+      assert.equal(secondClaim.job?.repository_sha, revisedHead);
+      assert.equal(secondClaim.job?.design_analysis_id, job.design_analysis_id);
+      assert.equal(secondClaim.job?.feedback, "Another change");
+      const secondScope = await client.rpc("record_preview_feedback_scope", {
+        p_job_id: secondId,
+        p_run_id: secondRun.runId,
+        p_run_attempt: 1,
+        p_scope: "in_scope",
+      });
+      assert.ifError(secondScope.error);
+      assert.equal(secondScope.data, true);
+      await settleImplementation(client, design.id, userId);
+      const secondHead = "c".repeat(40);
+      await publish(secondId, secondRun, secondHead);
+      const finalBudget = await client
+        .from("design_budgets")
+        .select("spent_tokens")
+        .eq("design_request_id", design.id)
+        .single();
+      assert.ifError(finalBudget.error);
+      assert.equal(finalBudget.data!.spent_tokens, 45);
+
+      assert.equal((await feedback(revisedHead, "Old preview")).state, "stale");
+      assert.equal((await feedback(secondHead)).state, "available");
+      assert.deepEqual(await feedback(secondHead, "Final feedback"), {
+        state: "manual_review",
+      });
       assert.equal(
-        (await feedback(revisedHead, "Another change")).state,
+        (await feedback(secondHead, "Duplicate final feedback")).state,
         "manual_review",
       );
-      assert.equal((await feedback(revisedHead)).state, "manual_review");
+      assert.equal((await feedback(secondHead)).state, "manual_review");
+      const handoff = await client
+        .from("technical_design_jobs")
+        .select("repository_sha, feedback, error, github_run_id")
+        .eq("preview_job_id", secondId)
+        .single();
+      assert.ifError(handoff.error);
+      assert.deepEqual(handoff.data, {
+        repository_sha: secondHead,
+        feedback: "Final feedback",
+        error: "Automated revision limit reached.",
+        github_run_id: null,
+      });
+      assert.deepEqual(
+        deliveries,
+        [job.id, revisionId, secondId].map((id) => `design-result/${id}`),
+      );
     } finally {
       await client.from("design_requests").delete().eq("id", design.id);
     }
