@@ -128,7 +128,10 @@ jobs:
           codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
       - name: Install Claude Code
         if: needs.claim.outputs.runner == 'claude-code'
-        run: npm install --prefix "$RUNNER_TEMP/claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.334
+        run: |
+          npm install --prefix "$RUNNER_TEMP/claude" --ignore-scripts --include=optional --no-audit --no-fund @anthropic-ai/claude-code@2.1.334
+          node "$RUNNER_TEMP/claude/node_modules/@anthropic-ai/claude-code/install.cjs"
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" --version
       - name: Implement approved design with Claude Code
         if: needs.claim.outputs.runner == 'claude-code'
         env:
