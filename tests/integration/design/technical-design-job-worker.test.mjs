@@ -19,6 +19,7 @@ const input = {
     repository_sha: "a".repeat(40),
     prompt_version: "image-implementation-v1",
     model: "test-model",
+    implementation_runner: "claude-code",
   },
   designRequest: {},
 };
@@ -59,11 +60,9 @@ test("direct implementation keeps publishing and backend credentials outside the
     "id-token": "write",
     actions: "write",
   });
-  assert.match(
-    jobs.implement.steps.find((s) => s.uses?.startsWith("openai/")).with[
-      "codex-args"
-    ],
-    /--image/,
+  assert.equal(
+    jobs.implement.steps.find((s) => s.name === "Implement approved design").run,
+    'bash control/scripts/invoke-model.sh "$DESIGN_MODEL"',
   );
   assert.deepEqual(jobs.publish.needs, ["claim", "implement"]);
   for (const job of [jobs.implement, jobs.publish]) {
@@ -137,9 +136,6 @@ test("the implementation model receives no production database credentials or wo
     [],
     "Provider credentials stay outside the model job",
   );
-  const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
-  assert.equal(agent.with.sandbox, "workspace-write");
-  assert.equal(agent.with["safety-strategy"], "drop-sudo");
   for (const checkout of job.steps.filter((step) =>
     step.uses?.startsWith("actions/checkout"),
   )) {

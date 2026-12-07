@@ -43,7 +43,6 @@ jobs:
       claimed: ${{ steps.claim.outputs.claimed }}
       repository_sha: ${{ steps.claim.outputs.repository_sha }}
       model: ${{ steps.claim.outputs.model }}
-      runner: ${{ steps.claim.outputs.runner }}
     steps:
       - name: Check out trusted worker code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -77,7 +76,7 @@ jobs:
   implement:
     needs: claim
     if: needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
-    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
@@ -109,53 +108,10 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
         run: |
           node control/scripts/prepare-design-execution.mjs
-      - name: Authorize scoped implementation spending
-        id: budget
-        run: node control/scripts/technical-design-job-worker.mjs authorize
       - name: Implement approved design
-        if: needs.claim.outputs.runner == 'codex'
-        uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
-        with:
-          openai-api-key: ${{ steps.budget.outputs.token }}
-          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/responses
-          codex-version: "0.169.0"
-          working-directory: ${{ github.workspace }}/source
-          codex-home: ${{ runner.temp }}/technical-design-job/executor-home
-          sandbox: workspace-write
-          safety-strategy: drop-sudo
-          model: ${{ needs.claim.outputs.model }}
-          prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
-          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
-      - name: Install Claude Code
-        if: needs.claim.outputs.runner == 'claude-code'
-        run: |
-          npm install --prefix "$RUNNER_TEMP/claude" --ignore-scripts --include=optional --no-audit --no-fund @anthropic-ai/claude-code@2.1.334
-          node "$RUNNER_TEMP/claude/node_modules/@anthropic-ai/claude-code/install.cjs"
-          "$RUNNER_TEMP/claude/node_modules/.bin/claude" --version
-      - name: Implement approved design with Claude Code
-        if: needs.claim.outputs.runner == 'claude-code'
         env:
           DESIGN_MODEL: ${{ needs.claim.outputs.model }}
-          ANTHROPIC_AUTH_TOKEN: ${{ steps.budget.outputs.token }}
-        run: |
-          set -o pipefail
-          readonly_mount="$GITHUB_WORKSPACE/source/.git"
-          sudo mount -o bind,ro "$readonly_mount" "$readonly_mount"
-          trap 'cd "$GITHUB_WORKSPACE"; sudo umount "$readonly_mount"' EXIT
-          cd source
-          node ../control/scripts/claude-design-input.mjs "$RUNNER_TEMP/technical-design-job/execution-prompt.txt" "$RUNNER_TEMP/technical-design-job/design.png" |
-          env -i PATH="$PATH" HOME="$RUNNER_TEMP/claude" \
-            ANTHROPIC_AUTH_TOKEN="$ANTHROPIC_AUTH_TOKEN" \
-            ANTHROPIC_BASE_URL="${TECHNICAL_JOBS_BACKEND_URL%/}/api/agent/technical-jobs/$TECHNICAL_JOB_ID/implementation" \
-            ANTHROPIC_DEFAULT_HAIKU_MODEL="$DESIGN_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$DESIGN_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$DESIGN_MODEL" \
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 ENABLE_TOOL_SEARCH=false \
-            "$RUNNER_TEMP/claude/node_modules/.bin/claude" -p --model "$DESIGN_MODEL" \
-            --restricted --disable-slash-commands --permission-mode dontAsk --strict-mcp-config \
-            --no-session-persistence --system-prompt-file "$RUNNER_TEMP/technical-design-job/execution-system-prompt.txt" \
-            --tools Read,Glob,Grep,Edit,Write --allowedTools 'Read,Glob,Grep,Edit,Write' \
-            --input-format stream-json --output-format stream-json --verbose > "$RUNNER_TEMP/claude-result.jsonl"
-          jq -se 'map(select(.type == "result")) | last | .subtype == "success" and .is_error == false' \
-            "$RUNNER_TEMP/claude-result.jsonl" >/dev/null
+        run: bash control/scripts/invoke-model.sh "$DESIGN_MODEL"
       - name: Export generated patch
         if: always()
         working-directory: source

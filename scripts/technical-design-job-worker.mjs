@@ -115,7 +115,7 @@ export function validateClaim(result, jobId) {
     !SHA.test(result.job.repository_sha) ||
     result.job.prompt_version !== PROMPT_VERSION ||
     !MODEL.test(result.job.model) ||
-    !["codex", "claude-code"].includes(result.job.implementation_runner ?? "codex") ||
+    result.job.implementation_runner !== "claude-code" ||
     !result.designRequest ||
     typeof result.designRequest !== "object" ||
     Array.isArray(result.designRequest)
@@ -145,7 +145,7 @@ export async function claimJob(env = process.env, request = fetch) {
     );
     await appendFile(
       required(env, "GITHUB_OUTPUT"),
-      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\nrunner=${result.job.implementation_runner ?? "codex"}\n`,
+      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\n`,
     );
   } else {
     await appendFile(required(env, "GITHUB_OUTPUT"), "claimed=false\n");
@@ -166,8 +166,8 @@ export async function authorizeBudget(env = process.env, request = fetch) {
   const context = workerContext(env);
   const { token } = await backendPost(context, "budget", { action: "authorize" }, env, request);
   if (typeof token !== "string" || !/^[A-Za-z0-9_.-]+$/.test(token)) throw new Error("Invalid spending authorization.");
-  console.log(`::add-mask::${token}`);
-  await appendFile(required(env, "GITHUB_OUTPUT"), `token=${token}\n`);
+  // invoke-model.sh reads the token from stdout and masks it.
+  process.stdout.write(token);
 }
 
 export async function completeBudget(env = process.env, request = fetch) {
