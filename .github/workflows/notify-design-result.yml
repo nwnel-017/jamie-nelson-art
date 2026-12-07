@@ -3,7 +3,7 @@ run-name: Notify design run ${{ github.event.workflow_run.id }}
 
 on:
   workflow_run:
-    workflows: [Implement approved design, Run CI for design pull request]
+    workflows: [Implement approved design, CI]
     types: [completed]
 
 permissions: {}
@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   notify:
+    if: github.event.workflow_run.event == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

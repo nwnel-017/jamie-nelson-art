@@ -1,12 +1,21 @@
 name: CI
+run-name: ${{ inputs.job_id && format('CI for design PR #{0} at {1} job {2}', inputs.pr_number, inputs.ref, inputs.job_id) || '' }}
 on:
   pull_request:
   push:
     branches: [master]
-  # Design PRs reuse these checks for the published commit.
-  workflow_call:
+  workflow_dispatch:
     inputs:
       ref:
+        description: Published design commit SHA
+        type: string
+        required: true
+      pr_number:
+        description: Published pull request number
+        type: string
+        required: true
+      job_id:
+        description: Design job ID
         type: string
         required: true
 permissions:
@@ -41,6 +50,7 @@ jobs:
       - name: Check pending migrations without applying them
         run: supabase db push --dry-run --remote
   test:
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +77,7 @@ jobs:
           name: playwright-results
           path: test-results/
   rls:
+    if: github.event_name != 'workflow_dispatch' || github.actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

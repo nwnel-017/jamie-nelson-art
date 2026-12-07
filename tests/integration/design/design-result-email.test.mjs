@@ -27,8 +27,8 @@ const ci = {
   ...implementation,
   id: 13,
   actor: { login: "github-actions[bot]" },
-  path: ".github/workflows/design-ci.yml",
-  display_title: `CI for design PR #17 job ${job}`,
+  path: ".github/workflows/ci.yml",
+  display_title: `CI for design PR #17 at ${sha} job ${job}`,
   conclusion: "success",
 };
 const published = { published_pr_number: 17, published_head_sha: sha };
@@ -99,14 +99,17 @@ test("failed or canceled CI and failed dispatch include the published PR", async
   }
 });
 
-test("an untrusted event or CI for a different PR sends nothing", async () => {
+test("an untrusted event or CI for a different PR or commit sends nothing", async () => {
   for (const changes of [{ actor: { login: "someone" } }, { head_branch: "other" }, { run_attempt: 2 }, { path: ".github/workflows/other.yml" }]) {
     assert.equal(await notifyDesignResult({ ...ci, ...changes }, env, () => {
       throw new Error("Unexpected request");
     }), null);
   }
   const { emails, request } = transport(published);
-  await notifyDesignResult({ ...ci, display_title: `CI for design PR #18 job ${job}` }, env, request);
+  for (const title of [
+    `CI for design PR #18 at ${sha} job ${job}`,
+    `CI for design PR #17 at ${"b".repeat(40)} job ${job}`,
+  ]) await notifyDesignResult({ ...ci, display_title: title }, env, request);
   assert.equal(emails.length, 0);
 });
 

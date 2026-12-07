@@ -37,7 +37,7 @@ async function emailClient(env, jobId, request) {
 
 export async function notifyDesignResult(run, env = process.env, request = fetch, wait) {
   const implementation = run.path === ".github/workflows/implement-design.yml";
-  const ci = run.path === ".github/workflows/design-ci.yml";
+  const ci = run.path === ".github/workflows/ci.yml";
   if (
     (!implementation && !ci) ||
     (ci && run.actor?.login !== "github-actions[bot]") ||
@@ -49,7 +49,7 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
 
   const identity = run.display_title?.match(new RegExp(implementation
     ? `^Technical design job (${uuid})$`
-    : `^CI for design PR #([1-9][0-9]*) job (${uuid})$`, "i"));
+    : `^CI for design PR #([1-9][0-9]*) at ([0-9a-f]{40}) job (${uuid})$`, "i"));
   if (!identity) return null;
   const repository = env.GITHUB_REPOSITORY;
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repository) || !Number.isSafeInteger(run.id) || run.id <= 0)
@@ -64,7 +64,7 @@ export async function notifyDesignResult(run, env = process.env, request = fetch
   const number = state.published_pr_number;
   const hasPullRequest = Number.isSafeInteger(number) && number > 0 &&
     /^[0-9a-f]{40}$/.test(state.published_head_sha);
-  if (ci && (!hasPullRequest || String(number) !== identity[1])) return null;
+  if (ci && (!hasPullRequest || String(number) !== identity[1] || state.published_head_sha !== identity[2])) return null;
   const mailEnv = {
     ...env,
     DESIGN_JOB_ID: jobId,
