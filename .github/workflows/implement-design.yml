@@ -130,8 +130,6 @@ jobs:
         with:
           name: technical-design-patch-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job
-      - name: Check implementation budget before publication
-        run: node ../control/scripts/technical-design-job-worker.mjs review-dispatch
       - name: Open pull request
         id: pr
         env:

@@ -194,7 +194,6 @@ if (
     prepare: prepareContext,
     result: reportResult,
     complete: completeBudget,
-    "review-dispatch": () => backendPost(workerContext(process.env), "budget", { action: "dispatch" }, process.env, fetch),
   };
   const command = commands[process.argv[2]];
   if (!command) throw new Error("Expected claim, prepare, or result.");

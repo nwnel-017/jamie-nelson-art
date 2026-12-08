@@ -427,7 +427,6 @@ export type Database = {
     }
     Functions: {
       authorize_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string; p_run_id: string; p_stage: string; p_head: string; p_allowance: number; p_input_bound: number }; Returns: Json }
-      check_budget_for_dispatch: { Args: { p_id: string; p_owner: string; p_allowance: number; p_input_bound: number }; Returns: Json }
       complete_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
       inspect_budget: { Args: { p_id: string; p_owner: string }; Returns: Json }
       inspect_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
