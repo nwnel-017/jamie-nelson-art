@@ -16,6 +16,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { executeDesignRequest } from "../../../server/services/agent/implementation/execute-design.service";
+import { sendResultEmail } from "../../../scripts/send-design-ready-email.mjs";
 import type { Database } from "../../../types/supabase/database";
 import {
   reserveAnalysis,
@@ -731,6 +732,31 @@ for (const outcome of ["ready", "failure"] as const) {
       const { data: job } = await client.from("technical_design_jobs").select("*").eq("id", jobId).single();
       assert.equal(job!.status, outcome === "ready" ? "completed" : "failed");
       assert.equal(job!.published_pr_number, outcome === "ready" ? 17 : null);
+      if (outcome === "ready") {
+        // CI passed: the artist gets the PR link for this job.
+        const sent: { url: string; options: RequestInit }[] = [];
+        await sendResultEmail(
+          {
+            TECHNICAL_JOB_ID: jobId,
+            DESIGN_RESULT: "pass",
+            PR_NUMBER: String(job!.published_pr_number),
+            GITHUB_REPOSITORY: config.repository,
+            RESEND_API_KEY: "key",
+            RESEND_FROM_EMAIL: "Portfolio <updates@example.com>",
+            ARTIST_EMAIL: "artist@example.com",
+          },
+          async (url: string, options: RequestInit) => {
+            sent.push({ url, options });
+            return new Response("{}");
+          },
+        );
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0]!.url, "https://api.resend.com/emails");
+        const email = JSON.parse(String(sent[0]!.options.body));
+        assert.equal(email.subject, "Preview ready for approval");
+        assert.deepEqual(email.to, ["artist@example.com"]);
+        assert.match(email.text, /github\.com\/owner\/repository\/pull\/17/);
+      }
     } finally {
       await client.from("design_requests").delete().eq("id", design.id);
     }
