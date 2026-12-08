@@ -6,15 +6,14 @@ import { createAiModel } from "../../server/utils/agent/models/model-factory";
 import type { ModelCall } from "../../server/utils/agent/models/ai-model";
 
 export const owner = "budget-owner";
-export const responsesConfig = {
-  aiProvider: "responses",
-  planningInputTokenBound: 1050000,
+export const chatConfig = {
+  aiProvider: "chat-completions",
+  aiInputTokenBound: 1047576,
   aiMaxOutputTokens: 8192,
   aiModel: "gpt-4.1-2025-04-14",
   aiApiKey: "fake",
   providerBaseUrl: "https://api.openai.com/v1",
 };
-export const chatConfig = { ...responsesConfig, aiProvider: "chat-completions", aiInputTokenBound: 1047576 };
 
 export const usage = { input_tokens: 1000, output_tokens: 100, cached_tokens: 500 };
 export const success: ModelCall = async () => ({ usage, text: "{}" });

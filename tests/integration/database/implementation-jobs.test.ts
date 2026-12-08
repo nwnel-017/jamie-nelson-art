@@ -12,16 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { notifyDesignResult } from "../../../scripts/notify-design-result.mjs";
-import {
-  getResultEmail,
-  saveResultEmail,
-  markResultEmailSent,
-} from "../../../server/services/agent/implementation/result-email.service";
 import { randomUUID, createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
 import { executeDesignRequest } from "../../../server/services/agent/implementation/execute-design.service";
+import { sendResultEmail } from "../../../scripts/send-design-ready-email.mjs";
 import type { Database } from "../../../types/supabase/database";
 import {
   reserveAnalysis,
@@ -32,22 +27,37 @@ import {
   markTechnicalJobDispatched,
   claimTechnicalDesignJob,
   failTechnicalDesignJob,
-  reconcileTechnicalDesignRun,
   finishTechnicalDesignJob,
   recordTechnicalDesignPublication,
   getTechnicalDesignJobForDraft,
+  expireStaleTechnicalDesignJob,
 } from "../../../server/services/agent/implementation/technical-design-jobs.service";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+const claudeModel = "claude-test";
+const anthropic = { apiKey: "test-key", inputBound: 1_050_000 };
+
+// Stand-in for the Anthropic model lookup.
+function claudeModelInfo(input: RequestInfo | URL) {
+  if (String(input) !== `https://api.anthropic.com/v1/models/${claudeModel}`) return;
+  return Response.json({ type: "model", id: claudeModel, max_input_tokens: 200_000, max_tokens: 32_000 });
+}
+
 // Successful handoff fixtures must include authoritative implementation usage.
 async function settleImplementation(client: ReturnType<typeof localClient>, id: string, owner: string) {
-  const { budgetResponse } = await import("../../../server/services/agent/budget/budget.service");
+  const { budgetMessages } = await import("../../../server/services/agent/budget/messages.service");
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
-  await budgetResponse({ aiProvider: "responses", planningInputTokenBound: 1050000, aiMaxOutputTokens: 8192, aiModel: "gpt-5.4", providerBaseUrl: "https://api.openai.com/v1", aiApiKey: "fake" }, client, id, owner, "implementation", { model: "gpt-5.4", input: [] }, async () => new Response(JSON.stringify({
-    id: "resp_fixture", model: "gpt-5.4", service_tier: "default", status: "completed",
-    usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } },
-  })));
+  const events = [
+    { type: "message_start", message: { type: "message", id: "msg_fixture", model: claudeModel, usage: { input_tokens: 10, output_tokens: 1 } } },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+    { type: "message_stop" },
+  ];
+  await budgetMessages(
+    { model: claudeModel, apiKey: anthropic.apiKey, inputBound: anthropic.inputBound, outputCap: 8192 },
+    client, id, owner, { model: claudeModel, messages: [], max_tokens: 1000, stream: true }, undefined,
+    async (input) => claudeModelInfo(input) ?? new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")),
+  );
 }
 
 function localClient() {
@@ -232,6 +242,30 @@ test("technical jobs require a ready draft and reserve only one job per draft", 
   }
 });
 
+test("a job whose run never finished is failed after the timeout", async () => {
+  const client = localClient();
+  const userId = `technical-expiry-${randomUUID()}`;
+  const request = await createDesignRequest(client, userId);
+  try {
+    await createReadyDraft(client, request.id, userId);
+    const { job } = await reserveTechnicalDesignJob(client, {
+      requestId: request.id,
+      userId,
+      repositorySha: "a".repeat(40),
+      promptVersion: "1",
+      model: "test-model",
+    });
+    const fresh = await expireStaleTechnicalDesignJob(client, job);
+    assert.equal(fresh.status, "dispatching");
+
+    const expired = await expireStaleTechnicalDesignJob(client, job, 0);
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.error, "GitHub workflow did not finish in time.");
+  } finally {
+    await client.from("design_requests").delete().eq("id", request.id);
+  }
+});
+
 test("technical job claim is bound to one run and completion is validated and idempotent", async () => {
   const client = localClient();
   const userId = `technical-lifecycle-${randomUUID()}`;
@@ -292,7 +326,6 @@ test("technical job claim is bound to one run and completion is validated and id
       p_run_attempt: 1,
     });
     assert.equal(duplicate.data, true);
-    await reconcileTechnicalDesignRun(client, job.id, run.runId, 1);
     assert.equal(
       (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!.status,
       "completed",
@@ -312,110 +345,6 @@ test("technical job claim is bound to one run and completion is validated and id
     await client.from("design_requests").delete().eq("id", request.id);
   }
 });
-
-for (const completedBeforeDispatch of [false, true]) {
-  test(`signed workflow completion fails a ${completedBeforeDispatch ? "dispatching" : "queued"} job without retrying`, async () => {
-    const client = localClient();
-    const userId = `technical-cancel-${randomUUID()}`;
-    const { data: request, error } = await client
-      .from("design_requests")
-      .insert({
-        canva_user_id: userId,
-        design_image: "https://project.supabase.co/storage/v1/object/public/website_designs/design.png",
-        instructions: "Make gallery blue",
-        requirements: [],
-        ambiguities: [],
-        clarifying_questions: [],
-      })
-      .select("id")
-      .single();
-    assert.ifError(error);
-    assert.ok(request);
-    try {
-      const submissionId = randomUUID();
-      await reserveAnalysis(client, {
-        requestId: request.id,
-        userId,
-        submissionId,
-        baseVersion: 0,
-        payloadHash: "cancel-hash",
-        limit: 4,
-      });
-      const ready = await finishAnalysis(client, {
-        requestId: request.id,
-        userId,
-        submissionId,
-        answers: [],
-        limit: 4,
-        analysis: {
-          response: "The gallery design is ready for implementation.",
-          requirements: ["Make gallery blue"],
-          ambiguities: [],
-          clarifying_questions: [],
-          ready: true,
-          plan: {
-            steps: [
-              { id: "step-1", action: "Make gallery blue", target: "/gallery" },
-            ],
-          },
-        },
-      });
-      const { job } = await reserveTechnicalDesignJob(client, {
-        requestId: request.id,
-        userId,
-        repositorySha: "b".repeat(40),
-        promptVersion: "1",
-        model: "test-model",
-      });
-      const runId = String(Date.now()) + "9";
-      if (!completedBeforeDispatch)
-        await markTechnicalJobDispatched(client, job.id, runId);
-      await reconcileTechnicalDesignRun(client, job.id, runId, 2);
-      assert.equal(
-        (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!.status,
-        completedBeforeDispatch ? "dispatching" : "queued",
-      );
-      if (!completedBeforeDispatch) {
-        await reconcileTechnicalDesignRun(client, job.id, runId + "1", 1);
-        assert.equal(
-          (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!
-            .status,
-          "queued",
-        );
-      }
-      await reconcileTechnicalDesignRun(client, job.id, runId, 1);
-      // A late successful dispatch response cannot resurrect a completed workflow.
-      if (completedBeforeDispatch)
-        await markTechnicalJobDispatched(client, job.id, runId);
-      assert.equal(
-        (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!.status,
-        "failed",
-      );
-      assert.equal(
-        (
-          await claimTechnicalDesignJob(client, job.id, {
-            runId,
-            runAttempt: 1,
-          })
-        ).claimed,
-        false,
-      );
-      const replay = await reserveTechnicalDesignJob(client, {
-        requestId: request.id,
-        userId,
-        repositorySha: "c".repeat(40),
-        promptVersion: "2",
-        model: "changed-model",
-      });
-      assert.equal(replay.created, false);
-      assert.equal(replay.job.id, job.id);
-      assert.equal(replay.job.repository_sha, "b".repeat(40));
-      assert.equal(replay.job.status, "failed");
-    } finally {
-      await client.from("design_requests").delete().eq("id", request.id);
-    }
-  });
-}
 
 for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
   test(`approval preserves a ${dispatchOutcome} dispatch without sending another workflow`, async () => {
@@ -471,12 +400,15 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
         workflowRef: "master",
         sourceRef: "master",
         backendUrl: "https://backend.example",
-        model: "test-model",
+        model: claudeModel,
+        anthropic,
         promptVersion: "image-implementation-v1",
       };
       const originalFetch = globalThis.fetch;
       let githubCalls = 0;
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const model = claudeModelInfo(input);
+        if (model) return model;
         const url = new URL(String(input));
         if (url.hostname !== "api.github.com")
           return originalFetch(input, init);
@@ -607,13 +539,20 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       workflowRef: "master",
       sourceRef: "master",
       backendUrl: "https://backend.example",
-      model: "test-model",
+      model: "claude-sonnet-4-5",
+      anthropic,
       promptVersion: "image-implementation-v1",
     };
     const originalFetch = globalThis.fetch;
     let githubCalls = 0;
+    let claudeAvailable = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(String(input));
+      if (url.href === "https://api.anthropic.com/v1/models/claude-sonnet-4-5") {
+        return claudeAvailable
+          ? Response.json({ type: "model", id: "claude-sonnet-4-5-20250929", max_input_tokens: 200_000, max_tokens: 32_000 })
+          : new Response(null, { status: 404 });
+      }
       if (url.hostname !== "api.github.com") return originalFetch(input, init);
       githubCalls++;
       if (url.pathname.includes("/git/ref/heads/agent/design-"))
@@ -628,6 +567,13 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
         headers: { "content-type": "application/json" },
       });
     });
+
+    await assert.rejects(
+      executeDesignRequest(client, request.id, userId, planningConfig),
+      { code: "PLANNING_NOT_CONFIGURED" },
+    );
+    assert.equal(githubCalls, 0);
+    claudeAvailable = true;
 
     const approval = await executeDesignRequest(
       client,
@@ -645,6 +591,11 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       status: "queued",
     });
     assert.equal(job!.status, "queued");
+    assert.equal(job!.model, "claude-sonnet-4-5-20250929");
+    claudeAvailable = false;
+    assert.deepEqual(await executeDesignRequest(client, request.id, userId, {
+      ...planningConfig, model: "replacement-model",
+    }), approval);
     assert.equal(job!.github_run_id, "789");
     assert.equal(githubCalls, 3, "Check the Design branch, resolve the base and dispatch once");
   } finally {
@@ -718,7 +669,7 @@ function implementGallery(context: Awaited<ReturnType<typeof claimTechnicalDesig
 }
 
 for (const outcome of ["ready", "failure"] as const) {
-  test(`approved technical job completes its ${outcome} flow and alerts the admin once`, async () => {
+  test(`approved technical job completes its ${outcome} flow`, async () => {
     const client = localClient();
     const userId = `email-flow-${randomUUID()}`;
     const design = await createDesignRequest(client, userId);
@@ -729,44 +680,15 @@ for (const outcome of ["ready", "failure"] as const) {
       workflowRef: "master",
       sourceRef: "master",
       backendUrl: "https://backend.example",
-      model: "test-model",
+      model: claudeModel,
+      anthropic,
       promptVersion: "technical-instructions-v1",
     };
     const originalFetch = globalThis.fetch;
     const json = (value: unknown) => new Response(JSON.stringify(value));
     let designSha = "a".repeat(40);
-    let jobId = "";
-    const emails: Array<{ to: string[]; text: string }> = [];
-    const notificationEnv = {
-      GITHUB_REPOSITORY: config.repository,
-      GH_TOKEN: "github-token",
-      ADMIN_EMAIL: "admin@example.test",
-      RESEND_API_KEY: "test-key",
-      RESEND_FROM_EMAIL: "updates@example.test",
-      TECHNICAL_JOBS_BACKEND_URL: config.backendUrl,
-      ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example/token",
-      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-token",
-    };
-    const request = async (
-      input: RequestInfo | URL,
-      options?: RequestInit,
-    ): Promise<Response> => {
+    const request = async (input: RequestInfo | URL): Promise<Response> => {
       const url = new URL(String(input));
-      if (url.hostname === "oidc.example")
-        return json({ value: "signed-test-identity" });
-      if (url.hostname === "backend.example") {
-        assert.equal(url.pathname, `/api/agent/technical-jobs/${jobId}/email`);
-        const body = JSON.parse(String(options?.body));
-        if (body.action === "save")
-          return json(await saveResultEmail(client, jobId, body.email));
-        if (body.action === "sent")
-          return json(await markResultEmailSent(client, jobId));
-        return json(await getResultEmail(client, jobId));
-      }
-      if (url.hostname === "api.resend.com") {
-        emails.push(JSON.parse(String(options?.body)));
-        return json({ id: "sent-integration-email" });
-      }
       if (url.hostname !== "api.github.com")
         throw new Error(`Unexpected external request: ${url.origin}`);
       if (url.pathname.endsWith("/dispatches"))
@@ -782,27 +704,12 @@ for (const outcome of ["ready", "failure"] as const) {
         return json({ sha: "e".repeat(40) });
       throw new Error(`Unexpected GitHub request: ${url.pathname}`);
     };
-    const completedRun = {
-      id: outcome === "ready" ? 900 : 789,
-      actor: { login: "github-actions[bot]" },
-      head_sha: "e".repeat(40),
-      run_attempt: 1,
-      event: "workflow_dispatch",
-      status: "completed",
-      head_branch: "master",
-      conclusion: outcome === "ready" ? "success" : "failure",
-      path:
-        outcome === "ready"
-          ? ".github/workflows/verify-design-pr.yml"
-          : ".github/workflows/implement-design.yml",
-      display_title: "",
-    };
     try {
       await createReadyDraft(client, design.id, userId);
-      vi.spyOn(globalThis, "fetch").mockImplementation((input, options) =>
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) =>
         String(input).startsWith("https://api.github.com/")
-          ? request(input, options)
-          : originalFetch(input, options),
+          ? request(input)
+          : claudeModelInfo(input) ?? originalFetch(input, options),
       );
       const approval = await executeDesignRequest(
         client,
@@ -810,7 +717,7 @@ for (const outcome of ["ready", "failure"] as const) {
         userId,
         config,
       );
-      jobId = approval.jobId;
+      const jobId = approval.jobId;
       const worker = { runId: "789", runAttempt: 1 };
       const claimed = await claimTechnicalDesignJob(client, jobId, worker);
       assert.equal(claimed.claimed, true);
@@ -819,29 +726,37 @@ for (const outcome of ["ready", "failure"] as const) {
         designSha = implementGallery(claimed);
         await recordTechnicalDesignPublication(client, jobId, worker, { prNumber: 17, head: designSha }, config);
         await finishTechnicalDesignJob(client, jobId, worker);
-        completedRun.display_title = `CI for design PR #17 at ${designSha} job ${jobId}`;
-        await notifyDesignResult(completedRun, notificationEnv, request);
       } else {
         await failTechnicalDesignJob(client, jobId, worker);
-        completedRun.display_title = `Technical design job ${jobId}`;
-        await notifyDesignResult(completedRun, notificationEnv, request);
       }
-      assert.equal(emails.length, 1);
-      assert.deepEqual(emails[0]!.to, ["admin@example.test"]);
+      const { data: job } = await client.from("technical_design_jobs").select("*").eq("id", jobId).single();
+      assert.equal(job!.status, outcome === "ready" ? "completed" : "failed");
+      assert.equal(job!.published_pr_number, outcome === "ready" ? 17 : null);
       if (outcome === "ready") {
-        assert.match(emails[0]!.text, /https:\/\/github.com\/owner\/repository\/pull\/17/);
-      } else {
-        assert.match(emails[0]!.text, /contact the developer/);
-        assert.match(emails[0]!.text, new RegExp(jobId));
+        // CI passed: the artist gets the PR link for this job.
+        const sent: { url: string; options: RequestInit }[] = [];
+        await sendResultEmail(
+          {
+            TECHNICAL_JOB_ID: jobId,
+            DESIGN_RESULT: "pass",
+            PR_NUMBER: String(job!.published_pr_number),
+            GITHUB_REPOSITORY: config.repository,
+            RESEND_API_KEY: "key",
+            RESEND_FROM_EMAIL: "Portfolio <updates@example.com>",
+            ARTIST_EMAIL: "artist@example.com",
+          },
+          async (url: string, options: RequestInit) => {
+            sent.push({ url, options });
+            return new Response("{}");
+          },
+        );
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0]!.url, "https://api.resend.com/emails");
+        const email = JSON.parse(String(sent[0]!.options.body));
+        assert.equal(email.subject, "Preview ready for approval");
+        assert.deepEqual(email.to, ["artist@example.com"]);
+        assert.match(email.text, /github\.com\/owner\/repository\/pull\/17/);
       }
-      const saved = await getResultEmail(client, jobId);
-      assert.ok(saved.email_sent_at);
-      await notifyDesignResult(completedRun, notificationEnv, request);
-      assert.equal(
-        emails.length,
-        1,
-        "replaying completion must not send another email",
-      );
     } finally {
       await client.from("design_requests").delete().eq("id", design.id);
     }

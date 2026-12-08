@@ -48,29 +48,22 @@ function transport(result) {
     },
   };
 }
-test("direct implementation keeps publishing and backend credentials outside the model job", () => {
+test("the model job has no write token and publishing, reporting and email run in other jobs", () => {
   const jobs = parse(
     readFileSync(".github/workflows/implement-design.yml", "utf8"),
   ).jobs;
-  assert.equal(jobs.plan, undefined);
+  assert.deepEqual(Object.keys(jobs), ["implement", "publish", "failure"]);
   assert.deepEqual(jobs.implement.permissions, { contents: "read", "id-token": "write" });
-  assert.deepEqual(jobs.report.permissions, {
-    contents: "read",
-    "id-token": "write",
-    actions: "write",
-  });
-  assert.match(
-    jobs.implement.steps.find((s) => s.uses?.startsWith("openai/")).with[
-      "codex-args"
-    ],
-    /--image/,
-  );
-  assert.deepEqual(jobs.publish.needs, ["claim", "implement"]);
-  for (const job of [jobs.implement, jobs.publish]) {
-    assert.equal(job.steps.find((step) => step.name === "Check out selected execution base").with.ref,
-      "${{ needs.claim.outputs.repository_sha }}");
-  }
-  assert.deepEqual(jobs.report.needs, ["claim", "implement", "publish"]);
+  const run = jobs.implement.steps.map((step) => step.run ?? "").join("\n");
+  assert.match(run, /worker\.mjs claim/);
+  assert.match(run, /invoke-model\.mjs "\$DESIGN_MODEL"/);
+  assert.doesNotMatch(run, /publish-design|send-design-ready-email|worker\.mjs result/);
+  assert.equal(jobs.publish.needs, "implement");
+  assert.deepEqual(jobs.failure.needs, ["implement", "publish"]);
+  assert.match(jobs.failure.if, /failure\(\)/);
+  const failureRuns = jobs.failure.steps.map((step) => step.run ?? "").join("\n");
+  assert.match(failureRuns, /worker\.mjs result/);
+  assert.match(failureRuns, /send-design-ready-email\.mjs/);
 });
 test("claim authenticates with dedicated audience and saves exactly the approved snapshot", async (t) => {
   const env = await environment(t);
@@ -137,9 +130,6 @@ test("the implementation model receives no production database credentials or wo
     [],
     "Provider credentials stay outside the model job",
   );
-  const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
-  assert.equal(agent.with.sandbox, "workspace-write");
-  assert.equal(agent.with["safety-strategy"], "drop-sudo");
   for (const checkout of job.steps.filter((step) =>
     step.uses?.startsWith("actions/checkout"),
   )) {

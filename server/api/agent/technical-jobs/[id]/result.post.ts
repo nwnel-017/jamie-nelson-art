@@ -3,7 +3,7 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
 import { requireGitHubWorker } from "@server/utils/auth/requireGitHubWorker";
 import { requireDesignRequestId } from "@server/utils/agent/http/request-id";
-import { readPlanningConfig } from "@server/utils/agent/github/workflow";
+import { readPlanningConnection } from "@server/utils/agent/github/workflow";
 import { readAgentBody } from "@server/utils/agent/http/read-body";
 import { agentRequestError, HandoffError } from "@server/utils/agent/http/errors";
 import {
@@ -29,7 +29,7 @@ const resultSchema = z.discriminatedUnion("status", [
 export default defineEventHandler(async (event) => {
   try {
     setHeader(event, "cache-control", "no-store");
-    const config = readPlanningConfig(useRuntimeConfig(event));
+    const config = readPlanningConnection(useRuntimeConfig(event));
     const worker = await requireGitHubWorker(event, config);
     const jobId = requireDesignRequestId(event);
     const result = resultSchema.safeParse(

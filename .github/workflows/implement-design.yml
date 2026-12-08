@@ -1,6 +1,5 @@
-# This workflow turns an approved design request into a proposed code change.
-# It supplies the approved context and image directly to implementation.
-# Publishing and backend reporting remain isolated from the model process.
+# This workflow turns an approved design request into a pull request.
+# The model runs without a write token; a separate job publishes its patch.
 
 name: Implement approved design
 run-name: Technical design job ${{ inputs.job_id }}
@@ -33,104 +32,61 @@ env:
   TECHNICAL_JOB_ID: ${{ inputs.job_id }}
 
 jobs:
-  # Claim one attempt and retrieve the approved design request.
-  claim:
+  # Claim the job, implement the design, and export a patch.
+  implement:
+    if: github.run_attempt == 1
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
     outputs:
       claimed: ${{ steps.claim.outputs.claimed }}
       repository_sha: ${{ steps.claim.outputs.repository_sha }}
-      model: ${{ steps.claim.outputs.model }}
     steps:
       - name: Check out trusted worker code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.sha }}
+          path: control
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-      - name: Claim one generation attempt and retrieve approved draft
+      - name: Claim job and retrieve approved design
         id: claim
-        run: node scripts/technical-design-job-worker.mjs claim
-      - name: Download and validate approved image
-        if: steps.claim.outputs.claimed == 'true'
-        env:
-          DESIGN_ID: ${{ inputs.design_id }}
-        run: node scripts/technical-design-job-worker.mjs prepare
-      - name: Transfer approved context to isolated implementation job
-        if: steps.claim.outputs.claimed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: technical-design-input-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/technical-design-job/input.json
-            ${{ runner.temp }}/technical-design-job/design.png
-            ${{ runner.temp }}/technical-design-job/image.json
-          retention-days: 30
-          if-no-files-found: error
-
-  # Apply the instructions in an isolated checkout and export a patch.
-  implement:
-    needs: claim
-    if: needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
-    runs-on: ubuntu-24.04 # codex-action#188: preserve drop-sudo D-Bus ACL enforcement
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Check out trusted execution prompt
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.sha }}
-          path: control
-          persist-credentials: false
+        run: node control/scripts/technical-design-job-worker.mjs claim
       - name: Check out selected execution base
+        if: steps.claim.outputs.claimed == 'true'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.claim.outputs.repository_sha }}
+          ref: ${{ steps.claim.outputs.repository_sha }}
           path: source
           persist-credentials: false
           submodules: false
           lfs: false
-      - name: Download approved context
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: technical-design-input-${{ github.run_id }}
-          path: ${{ runner.temp }}/technical-design-job
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-      - name: Build execution prompt
+      - name: Download and validate approved image
+        if: steps.claim.outputs.claimed == 'true'
         env:
           DESIGN_ID: ${{ inputs.design_id }}
-        run: |
-          node control/scripts/prepare-design-execution.mjs
-      - name: Authorize scoped implementation spending
-        id: budget
-        run: node control/scripts/technical-design-job-worker.mjs authorize
+        run: node control/scripts/technical-design-job-worker.mjs prepare
+      - name: Build execution prompt
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          DESIGN_ID: ${{ inputs.design_id }}
+        run: node control/scripts/prepare-design-execution.mjs
       - name: Implement approved design
-        uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1
-        with:
-          openai-api-key: ${{ steps.budget.outputs.token }}
-          responses-api-endpoint: ${{ vars.TECHNICAL_JOBS_BACKEND_URL }}/api/agent/technical-jobs/${{ inputs.job_id }}/responses
-          codex-version: "0.169.0"
-          working-directory: ${{ github.workspace }}/source
-          codex-home: ${{ runner.temp }}/technical-design-job/executor-home
-          sandbox: workspace-write
-          safety-strategy: drop-sudo
-          model: ${{ needs.claim.outputs.model }}
-          prompt-file: ${{ runner.temp }}/technical-design-job/execution-prompt.txt
-          codex-args: '["--ephemeral", "--color", "never", "--image", "${{ runner.temp }}/technical-design-job/design.png"]'
+        if: steps.claim.outputs.claimed == 'true'
+        env:
+          DESIGN_MODEL: ${{ steps.claim.outputs.model }}
+        run: node control/scripts/invoke-model.mjs "$DESIGN_MODEL"
       - name: Export generated patch
-        if: always()
+        if: steps.claim.outputs.claimed == 'true'
         working-directory: source
         run: |
-          node ../control/scripts/export-design-patch.mjs "${{ needs.claim.outputs.repository_sha }}" "$RUNNER_TEMP/technical-design-job/changes.patch"
-      - name: Transfer patch to isolated publisher
-        if: always()
+          node ../control/scripts/export-design-patch.mjs "${{ steps.claim.outputs.repository_sha }}" "$RUNNER_TEMP/technical-design-job/changes.patch"
+      - name: Transfer patch to publisher
+        if: steps.claim.outputs.claimed == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: technical-design-patch-${{ github.run_id }}
@@ -138,24 +94,25 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  # Validate the patch, push the design branch, and open or update its PR.
+  # Validate the patch, open the PR, record it, and start PR verification.
   publish:
-    needs: [claim, implement]
-    if: needs.implement.result == 'success' && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
+    needs: implement
+    if: needs.implement.outputs.claimed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
       id-token: write
+      actions: write
     outputs:
       pr_number: ${{ steps.pr.outputs.pr_number }}
-      head_sha: ${{ steps.pr.outputs.head_sha }}
     defaults:
       run:
         working-directory: source
     steps:
-      - name: Check out trusted patch validator
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Check out trusted publishing code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.sha }}
           path: control
@@ -164,54 +121,69 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           path: source
-          ref: ${{ needs.claim.outputs.repository_sha }}
+          ref: ${{ needs.implement.outputs.repository_sha }}
           persist-credentials: true
           token: ${{ github.token }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
       - name: Download generated patch
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: technical-design-patch-${{ github.run_id }}
           path: ${{ runner.temp }}/technical-design-job
-      - name: Check persisted implementation budget before publication
-        working-directory: control
-        run: node scripts/technical-design-job-worker.mjs review-dispatch
       - name: Open pull request
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
           DESIGN_ID: ${{ inputs.design_id }}
           BASE_BRANCH: ${{ inputs.base_branch }}
-          BASE_SHA: ${{ needs.claim.outputs.repository_sha }}
+          BASE_SHA: ${{ needs.implement.outputs.repository_sha }}
         run: node ../control/scripts/publish-design.mjs
+      - name: Save the implementation outcome through the backend
+        env:
+          TECHNICAL_IMPLEMENTATION_RESULT: success
+        run: node ../control/scripts/technical-design-job-worker.mjs result
+      - name: Verify the published PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESIGN_ID: ${{ inputs.design_id }}
+          PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          WORKFLOW_REF: ${{ github.ref_name }}
+        run: |
+          gh workflow run verify-pr.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
+            -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" \
+            -f expected_head_sha="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"
 
-  # Record the published PR before starting CI.
-  report:
-    needs: [claim, implement, publish]
-    if: always() && needs.claim.outputs.claimed == 'true' && github.run_attempt == 1
+  # Record a failed run and ask the artist to contact the developer.
+  failure:
+    needs: [implement, publish]
+    if: (failure() || cancelled()) && github.run_attempt == 1
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-      actions: write
     steps:
       - name: Check out trusted reporting code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Save the implementation outcome through the backend
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Save the failure through the backend
+        if: needs.implement.outputs.claimed == 'true'
         env:
-          TECHNICAL_IMPLEMENTATION_RESULT: ${{ needs.publish.result }}
+          TECHNICAL_IMPLEMENTATION_RESULT: failure
         run: node scripts/technical-design-job-worker.mjs result
-      - name: Run standard CI for the published PR
-        if: needs.publish.result == 'success'
+      - name: Email the artist
+        if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
-          DESIGN_ID: ${{ inputs.design_id }}
+          DESIGN_RESULT: fail
           PR_NUMBER: ${{ needs.publish.outputs.pr_number }}
-          HEAD_SHA: ${{ needs.publish.outputs.head_sha }}
-          WORKFLOW_REF: ${{ github.ref_name }}
-        run: |
-          gh workflow run verify-design-pr.yml --ref "$WORKFLOW_REF" --repo "$GITHUB_REPOSITORY" \
-            -f pr_number="$PR_NUMBER" -f design_id="$DESIGN_ID" \
-            -f expected_head_sha="$HEAD_SHA" -f job_id="$TECHNICAL_JOB_ID"
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          ARTIST_EMAIL: ${{ secrets.ARTIST_EMAIL }}
+        run: node scripts/send-design-ready-email.mjs
