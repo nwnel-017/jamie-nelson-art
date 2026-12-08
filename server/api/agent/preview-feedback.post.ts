@@ -11,27 +11,21 @@ import {
 import {
   dispatchPlanningWorkflow,
   readPlanningConfig,
-  requirePlanningPullRequest,
+  resolvePlanningCommit,
 } from "@server/utils/agent/github/workflow";
 import {
   markTechnicalJobDispatched,
   markTechnicalJobDispatchFailed,
 } from "@server/services/agent/implementation/technical-design-jobs.service";
 
-const headSchema = z.string().regex(/^[0-9a-f]{40}$/);
 const inputSchema = z
   .object({
-    head: headSchema,
     feedback: z.string().trim().min(1).max(4000).optional(),
   })
   .strict();
 const outcomeSchema = z.discriminatedUnion("state", [
   z.object({
-    state: z.enum(["received", "manual_review", "stale", "invalid"]),
-  }),
-  z.object({
-    state: z.literal("available"),
-    pr_number: z.number().int().positive(),
+    state: z.enum(["available", "received", "manual_review", "unavailable", "invalid"]),
   }),
   z.object({ state: z.literal("created"), job_id: z.uuid() }),
 ]);
@@ -42,13 +36,11 @@ export default defineEventHandler(async (event) => {
   const design = process.env.VERCEL_GIT_COMMIT_REF?.match(
     /^agent\/design-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
   );
-  const head = process.env.VERCEL_GIT_COMMIT_SHA;
   if (
     !runtime.public.isVercelPreview ||
     !runtime.public.admin ||
     process.env.VERCEL_ENV !== "preview" ||
-    !design?.[1] ||
-    !head
+    !design?.[1]
   )
     throw createError({
       statusCode: 404,
@@ -66,17 +58,12 @@ export default defineEventHandler(async (event) => {
         422,
         "Enter feedback between 1 and 4000 characters.",
       );
-    if (parsed.data.head !== head)
-      throw new HandoffError(
-        409,
-        "This preview has changed. Open the latest preview to send feedback.",
-      );
 
     const client = serverSupabaseServiceRole<Database>(event);
-    const status = async (feedback: string | null) => {
+    const submit = async (repositorySha: string, feedback: string | null) => {
       const { data, error } = await client.rpc("submit_preview_feedback", {
         p_design_id: designId,
-        p_head: head,
+        p_repository_sha: repositorySha,
         p_feedback: feedback,
       });
       const result = outcomeSchema.safeParse(data);
@@ -88,42 +75,11 @@ export default defineEventHandler(async (event) => {
       return result.data;
     };
 
-    const current = await status(null);
-    if (
-      parsed.data.feedback === undefined ||
-      current.state === "received" ||
-      current.state === "manual_review"
-    )
-      return { state: current.state };
-    if (current.state !== "available")
-      throw new HandoffError(
-        409,
-        "This preview is unavailable for feedback. Open the latest verified preview.",
-      );
+    const { feedback } = parsed.data;
+    if (feedback === undefined) return { state: (await submit("", null)).state };
 
     const config = readPlanningConfig(runtime);
-    const requireCurrentPullRequest = async () => {
-      try {
-        await requirePlanningPullRequest(config, {
-          designId,
-          prNumber: current.pr_number,
-          head,
-        });
-      } catch (error) {
-        if (error instanceof HandoffError && error.statusCode === 403)
-          throw new HandoffError(
-            409,
-            "This preview has changed. Open the latest preview to send feedback.",
-          );
-        throw new HandoffError(
-          503,
-          "Could not check the pull request. Please retry.",
-        );
-      }
-    };
-    await requireCurrentPullRequest();
-
-    const result = await status(parsed.data.feedback);
+    const result = await submit(await resolvePlanningCommit(config, designId), feedback);
     if (result.state === "received" || result.state === "manual_review")
       return { state: result.state };
     if (result.state !== "created")
@@ -131,14 +87,6 @@ export default defineEventHandler(async (event) => {
         409,
         "This preview is unavailable for feedback. Open the latest verified preview.",
       );
-
-    // The PR can advance while the revision is reserved.
-    try {
-      await requireCurrentPullRequest();
-    } catch (error) {
-      await markTechnicalJobDispatchFailed(client, result.job_id);
-      throw error;
-    }
 
     let runId: string;
     try {

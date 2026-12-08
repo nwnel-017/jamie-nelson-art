@@ -24,7 +24,6 @@ export default defineConfig({
         NITRO_PRESET: "node-server",
         VERCEL_ENV: "preview",
         VERCEL_GIT_COMMIT_REF: "agent/design-12345678-1234-4234-8234-123456789abc",
-        VERCEL_GIT_COMMIT_SHA: "a".repeat(40),
       },
     },
   ],

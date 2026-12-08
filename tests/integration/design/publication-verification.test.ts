@@ -116,8 +116,7 @@ if (args[0] === 'workflow' && process.env.FAIL_DISPATCH === 'true') process.exit
       .map((line) => JSON.parse(line));
   const recorded: unknown[] = [];
   const publish = async (env: Record<string, string> = {}) => {
-    patch("technical-design-job", env.PREVIEW_PR_NUMBER ? "Revised" : "Implemented");
-    const previousDispatches = dispatches(calls()).length;
+    patch("technical-design-job", "Implemented");
     const published = await publishDesign(source, {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -133,7 +132,6 @@ if (args[0] === 'workflow' && process.env.FAIL_DISPATCH === 'true') process.exit
       WORKFLOW_REF: "trusted-workflows",
       GITHUB_REPOSITORY: "owner/repo",
       GITHUB_RUN_ID: "123",
-      HEAD_REF: branch,
       EXISTING_PR: "17",
       ...env,
     }, async (url: string | URL, options?: RequestInit) => {
@@ -141,7 +139,7 @@ if (args[0] === 'workflow' && process.env.FAIL_DISPATCH === 'true') process.exit
         return Response.json({ value: "identity" });
       assert.equal(String(url), `https://portfolio.example/api/agent/technical-jobs/${jobId}/result`);
       recorded.push(JSON.parse(String(options?.body)));
-      assert.equal(dispatches(calls()).length, previousDispatches);
+      assert.equal(dispatches(calls()).length, 0);
       return Response.json({ success: true });
     });
     const dispatch = implementation.jobs.publish.steps.at(-1);
@@ -236,20 +234,6 @@ describe("design publication and CI handoff", () => {
     await assert.rejects(publish({ FAIL_DISPATCH: "true" }));
     const head = git(remote, "rev-parse", `refs/heads/${branch}`);
     assert.deepEqual(recorded, [{ status: "published", prNumber: 17, head }]);
-  });
-
-  test("publishes a revision only on the existing PR at the reviewed head", async (t) => {
-    const { source, calls, publish, recorded } = fixture(t);
-    const initial = await publish();
-    // Start a separate implementation run on the same PR.
-    git(source, "switch", "--detach", initial);
-    const firstCalls = calls().length;
-    const revised = await publish({ PREVIEW_PR_NUMBER: "17", PR_SHA: initial });
-    assert.equal(git(source, "rev-parse", `${revised}^`), initial);
-    assert.deepEqual(recorded.at(-1), { status: "published", prNumber: 17, head: revised });
-    const revisionCalls = calls().slice(firstCalls);
-    assert.ok(revisionCalls.some(args => args[0] === "api" && args[1] === "repos/owner/repo/pulls/17"));
-    assert.ok(!revisionCalls.some(args => args[0] === "pr"));
   });
 
   test("preserves developer changes when the existing Design branch advances", async (t) => {

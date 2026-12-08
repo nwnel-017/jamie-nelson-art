@@ -155,8 +155,6 @@ export async function requirePlanningPullRequest(
     `https://api.github.com/repos/${config.repository}/pulls/${input.prNumber}`,
     { headers: githubHeaders(config), redirect: "error" },
   );
-  if (!response.ok && response.status !== 404)
-    throw new HandoffError(502, "Could not read the design pull request.");
   const pr = response.ok ? await response.json() : null;
   if (pr?.state !== "open" || pr.head?.sha !== input.head ||
       pr.head?.ref !== `agent/design-${input.designId}` ||

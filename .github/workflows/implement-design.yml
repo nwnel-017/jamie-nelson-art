@@ -43,7 +43,6 @@ jobs:
     outputs:
       claimed: ${{ steps.claim.outputs.claimed }}
       repository_sha: ${{ steps.claim.outputs.repository_sha }}
-      preview_pr_number: ${{ steps.claim.outputs.preview_pr_number }}
     steps:
       - name: Check out trusted worker code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -140,7 +139,6 @@ jobs:
           DESIGN_ID: ${{ inputs.design_id }}
           BASE_BRANCH: ${{ inputs.base_branch }}
           BASE_SHA: ${{ needs.implement.outputs.repository_sha }}
-          PREVIEW_PR_NUMBER: ${{ needs.implement.outputs.preview_pr_number }}
         run: node ../control/scripts/publish-design.mjs
       - name: Save the implementation outcome through the backend
         env:

@@ -115,11 +115,9 @@ export function validateClaim(result, jobId) {
     !SHA.test(result.job.repository_sha) ||
     result.job.prompt_version !== PROMPT_VERSION ||
     !MODEL.test(result.job.model) ||
-    (result.job.preview_job_id && (
-      !UUID.test(result.job.preview_job_id) ||
-      !Number.isSafeInteger(result.previewPrNumber) || result.previewPrNumber < 1 ||
-      typeof result.job.feedback !== "string" || !result.job.feedback.trim() || result.job.feedback.length > 4000
-    )) ||
+    (result.job.revision > 0
+      ? typeof result.job.feedback !== "string" || !result.job.feedback.trim() || result.job.feedback.length > 4000
+      : result.job.feedback != null) ||
     !result.designRequest ||
     typeof result.designRequest !== "object" ||
     Array.isArray(result.designRequest)
@@ -149,7 +147,7 @@ export async function claimJob(env = process.env, request = fetch) {
     );
     await appendFile(
       required(env, "GITHUB_OUTPUT"),
-      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\npreview_pr_number=${result.previewPrNumber ?? ""}\n`,
+      `claimed=true\nrepository_sha=${result.job.repository_sha}\nmodel=${result.job.model}\n`,
     );
   } else {
     await appendFile(required(env, "GITHUB_OUTPUT"), "claimed=false\n");
