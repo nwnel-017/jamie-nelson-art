@@ -29,6 +29,7 @@ import {
   finishTechnicalDesignJob,
   recordTechnicalDesignPublication,
   getTechnicalDesignJobForDraft,
+  expireStaleTechnicalDesignJob,
 } from "../../../server/services/agent/implementation/technical-design-jobs.service";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -220,6 +221,30 @@ test("technical jobs require a ready draft and reserve only one job per draft", 
       .eq("id", jobs[0]!.job.id);
     assert.ok(forbidden.error, "Only lifecycle RPCs may mutate planning jobs");
     assert.ok(ready.draft);
+  } finally {
+    await client.from("design_requests").delete().eq("id", request.id);
+  }
+});
+
+test("a job whose run never finished is failed after the timeout", async () => {
+  const client = localClient();
+  const userId = `technical-expiry-${randomUUID()}`;
+  const request = await createDesignRequest(client, userId);
+  try {
+    await createReadyDraft(client, request.id, userId);
+    const { job } = await reserveTechnicalDesignJob(client, {
+      requestId: request.id,
+      userId,
+      repositorySha: "a".repeat(40),
+      promptVersion: "1",
+      model: "test-model",
+    });
+    const fresh = await expireStaleTechnicalDesignJob(client, job);
+    assert.equal(fresh.status, "dispatching");
+
+    const expired = await expireStaleTechnicalDesignJob(client, job, 0);
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.error, "GitHub workflow did not finish in time.");
   } finally {
     await client.from("design_requests").delete().eq("id", request.id);
   }

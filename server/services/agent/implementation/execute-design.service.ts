@@ -14,6 +14,7 @@ import {
   reserveTechnicalDesignJob,
   markTechnicalJobDispatched,
   markTechnicalJobDispatchFailed,
+  expireStaleTechnicalDesignJob,
   type TechnicalDesignJob,
 } from "@server/services/agent/implementation/technical-design-jobs.service";
 
@@ -84,7 +85,11 @@ export async function executeDesignRequest(
     request.draft.id,
   );
   // returns success when a job is running
-  if (existing) return implementationResponse(existing, request.draft.version);
+  if (existing)
+    return implementationResponse(
+      await expireStaleTechnicalDesignJob(supabase, existing),
+      request.draft.version,
+    );
 
   const model = await resolveRunnerModel(config.implementationRunner, config.model, config.anthropic);
   const repositorySha = await resolvePlanningCommit(config, id);

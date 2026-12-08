@@ -28,6 +28,25 @@ export async function getTechnicalDesignJobForDraft(
   return data;
 }
 
+// Longer than the workflow's job time limits, so a live run is never expired.
+const JOB_TIMEOUT_MINUTES = 120;
+
+// Fail a job whose GitHub run stopped without reporting a result.
+export async function expireStaleTechnicalDesignJob(
+  supabase: Client,
+  job: TechnicalDesignJob,
+  timeoutMinutes = JOB_TIMEOUT_MINUTES,
+): Promise<TechnicalDesignJob> {
+  if (!["dispatching", "queued", "running"].includes(job.status)) return job;
+  const { data, error } = await supabase.rpc("expire_technical_design_job", {
+    p_job_id: job.id,
+    p_timeout_minutes: timeoutMinutes,
+  });
+  if (error || !data)
+    throw new HandoffError(500, "Could not check the design implementation job.");
+  return data as unknown as TechnicalDesignJob;
+}
+
 export async function reserveTechnicalDesignJob(
   supabase: Client,
   input: {
