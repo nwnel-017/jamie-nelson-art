@@ -115,7 +115,6 @@ export function validateClaim(result, jobId) {
     !SHA.test(result.job.repository_sha) ||
     result.job.prompt_version !== PROMPT_VERSION ||
     !MODEL.test(result.job.model) ||
-    result.job.implementation_runner !== "claude-code" ||
     !result.designRequest ||
     typeof result.designRequest !== "object" ||
     Array.isArray(result.designRequest)

@@ -1,4 +1,4 @@
-export function providerEndpoint(baseUrl: string | undefined, path: "chat/completions" | "responses") {
+export function providerEndpoint(baseUrl: string | undefined, path: "chat/completions") {
   if (!baseUrl?.trim()) return;
   try {
     const url = new URL(baseUrl.trim());

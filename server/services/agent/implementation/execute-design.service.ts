@@ -42,10 +42,9 @@ function implementationResponse(job: TechnicalDesignJob, draftVersion: number) {
   };
 }
 
-async function resolveRunnerModel(runner: PlanningConfig["implementationRunner"], model: string, anthropic: PlanningConfig["anthropic"]) {
-  if (runner === "codex") return model;
+// Confirm the Claude model exists and its context window fits the input bound.
+async function resolveModel(model: string, anthropic: PlanningConfig["anthropic"]) {
   try {
-    if (!anthropic) throw new Error("Missing Anthropic configuration");
     const info = await getClaudeModel(model, anthropic.apiKey);
     if (info.max_input_tokens > positiveTokenCount(anthropic.inputBound)) {
       throw new Error("Claude context window exceeds the configured input bound");
@@ -91,7 +90,7 @@ export async function executeDesignRequest(
       request.draft.version,
     );
 
-  const model = await resolveRunnerModel(config.implementationRunner, config.model, config.anthropic);
+  const model = await resolveModel(config.model, config.anthropic);
   const repositorySha = await resolvePlanningCommit(config, id);
   const { created, job } = await reserveTechnicalDesignJob(supabase, {
     requestId: id,
@@ -99,7 +98,6 @@ export async function executeDesignRequest(
     repositorySha,
     promptVersion: config.promptVersion,
     model,
-    implementationRunner: config.implementationRunner,
   });
   if (!created) return implementationResponse(job, request.draft.version);
   let runId: string;

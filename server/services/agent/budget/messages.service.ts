@@ -11,6 +11,9 @@ const fields = new Set([
   "context_management", "temperature", "top_p", "top_k", "stop_sequences",
 ]);
 
+// One long Claude turn can exceed 5 minutes; stays under the 60 minute implement job.
+const UPSTREAM_TIMEOUT_MS = 15 * 60_000;
+
 interface MessagesConfig {
   model: string;
   apiKey: string;
@@ -91,7 +94,7 @@ export async function budgetMessages(
   return budgetWorkerCall(
     client, id, owner, "implementation", undefined, allowance(), inputBound, Math.min(requestedOutput, model.max_tokens), true,
     (maxTokens) => request("https://api.anthropic.com/v1/messages", {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       headers: {
         "x-api-key": config.apiKey,
         "anthropic-version": "2023-06-01",

@@ -62,6 +62,10 @@ try {
       ANTHROPIC_DEFAULT_OPUS_MODEL: model,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
+      // The gateway only accepts streaming; a non-streaming retry would stop the budget.
+      CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+      // The gateway replies only after a turn ends (up to 15 min); wait longer than that.
+      API_TIMEOUT_MS: String(16 * 60_000),
       ENABLE_TOOL_SEARCH: "false",
     },
   });
