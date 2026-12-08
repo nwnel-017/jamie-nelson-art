@@ -40,27 +40,14 @@ Ready drafts offer Approve, which sends a bodyless POST to
 watch their email inbox. Publish completes after acceptance and clears the saved
 workflow.
 
-The completion notification workflow sends the configured admin either:
+After implementation, GitHub Actions emails the artist once:
 
-- An approval email with the verified commit's Vercel preview and PR links.
-- A failure email asking them to contact the developer, including a request reference.
+- `implement-design.yml` opens the PR and starts `verify-pr.yml`.
+- `verify-pr.yml` runs CI, then emails "Preview ready for approval" (pass) or
+  "Developer assistance required" (fail), with the PR link.
+- If implementation or publishing fails, `implement-design.yml` records the failure
+  and emails "Developer assistance required" with a request reference.
+- Nothing merges automatically.
 
-Repair handoffs do not send intermediate emails. Preview links can be sent while
-Vercel is still deploying. If no URL exists yet, Vercel's commit-status event retries
-notification when one becomes available.
-
-Each technical job stores its selected email and delivery time. The notification
-workflow reads and updates that state through an authenticated API, then sends
-through Resend with a stable idempotency key. Failed sends remain visible in the
-workflow and can be retried by rerunning it. Nothing merges automatically.
-
-Notifications require the workflow on the default branch, repository secrets
-`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `ADMIN_EMAIL`, and a preview URL
-reported through GitHub deployments. The existing `TECHNICAL_JOBS_BACKEND_URL`
-variable supplies the state API origin; GitHub OIDC authenticates requests, so no
-database credentials are added to GitHub. Apply the new email-state migration
-before enabling the updated notification workflow. `DESIGN_PREVIEW_ENVIRONMENT` defaults to
-`Preview`. Set `DESIGN_WORKFLOW_REF` to the backend's configured planning workflow
-branch if it differs from `master`.
-
-Verification uses browser inspection of the fixture-backed local app and allows at most two repairs. Screenshots are optional; an audited inspection report is required. The accepted job status alone does not establish that verification passed.
+Emails need repository secrets `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and
+`ARTIST_EMAIL`. Email steps never run in the model job.

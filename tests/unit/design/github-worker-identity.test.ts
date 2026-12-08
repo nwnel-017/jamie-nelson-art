@@ -14,6 +14,7 @@ const config: PlanningConfig = {
   backendUrl: "https://backend.example",
   promptVersion: "image-implementation-v1",
   model: "configured-model",
+  anthropic: { apiKey: "test-key", inputBound: 1_050_000 },
 };
 
 const unauthorized = (error: unknown) =>
@@ -76,50 +77,4 @@ test("worker JWT validation binds the repository, workflow, ref, audience and or
   await assert.rejects(verify(await sign({}, "wrong-audience")), unauthorized);
   await assert.rejects(verify(await sign({}, undefined, "-1m")), unauthorized);
   await assert.rejects(verify("bad-token"), unauthorized);
-  const verificationClaims = { workflow_ref: "owner/project/.github/workflows/verify-design-pr.yml@refs/heads/master" };
-  const verifyReview = (token: string) => verifyGitHubWorkerToken(token, config, keys as Parameters<typeof verifyGitHubWorkerToken>[2], "verification");
-  assert.deepEqual(await verifyReview(await sign(verificationClaims)), { runId: "456", runAttempt: 1 });
-  await assert.rejects(verifyReview(await sign()), unauthorized);
-  await assert.rejects(verify(await sign(verificationClaims)), unauthorized);
-  await assert.rejects(verifyReview(await sign({ ...verificationClaims, run_attempt: "2" })), unauthorized);
-  const notificationClaims = {
-    workflow_ref:
-      "owner/project/.github/workflows/notify-design-result.yml@refs/heads/master",
-    event_name: "workflow_run",
-    run_attempt: "2",
-  };
-  const notificationToken = await sign(
-    notificationClaims,
-    `${config.backendUrl}/design-result-email`,
-  );
-  assert.deepEqual(
-    await verifyGitHubWorkerToken(
-      notificationToken,
-      config,
-      keys as Parameters<typeof verifyGitHubWorkerToken>[2],
-      "notification",
-    ),
-    { runId: "456", runAttempt: 2 },
-  );
-  await assert.rejects(verify(notificationToken), unauthorized);
-  for (const overrides of [
-    { event_name: "pull_request" },
-    { event_name: "status" },
-    { repository_id: "999" },
-    { workflow_ref: claims.workflow_ref },
-  ]) {
-    const token = await sign(
-      { ...notificationClaims, ...overrides },
-      `${config.backendUrl}/design-result-email`,
-    );
-    await assert.rejects(
-      verifyGitHubWorkerToken(
-        token,
-        config,
-        keys as Parameters<typeof verifyGitHubWorkerToken>[2],
-        "notification",
-      ),
-      unauthorized,
-    );
-  }
 });

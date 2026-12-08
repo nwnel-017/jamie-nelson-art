@@ -24,7 +24,9 @@ const config = {
   planningWorkflowRef: "master",
   planningSourceRef: "master",
   planningBackendUrl: "https://backend.example",
-  planningCodexModel: "test-model",
+  implementationModel: "claude-test",
+  anthropicApiKey: "test-key",
+  planningInputTokenBound: 1_050_000,
 };
 
 function request(body: unknown) {

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,6 @@ import { parse } from "yaml";
 import {
   claimJob,
   reportResult,
-  reportFeedbackScope,
   validateClaim,
 } from "../../../scripts/technical-design-job-worker.mjs";
 
@@ -49,29 +48,22 @@ function transport(result) {
     },
   };
 }
-test("direct implementation keeps publishing and backend credentials outside the model job", () => {
+test("the model job has no write token and publishing, reporting and email run in other jobs", () => {
   const jobs = parse(
     readFileSync(".github/workflows/implement-design.yml", "utf8"),
   ).jobs;
-  assert.equal(jobs.plan, undefined);
+  assert.deepEqual(Object.keys(jobs), ["implement", "publish", "failure"]);
   assert.deepEqual(jobs.implement.permissions, { contents: "read", "id-token": "write" });
-  assert.deepEqual(jobs.report.permissions, {
-    contents: "read",
-    "id-token": "write",
-    actions: "write",
-  });
-  assert.match(
-    jobs.implement.steps.find((s) => s.uses?.startsWith("openai/")).with[
-      "codex-args"
-    ],
-    /--image/,
-  );
-  assert.deepEqual(jobs.publish.needs, ["claim", "implement"]);
-  for (const job of [jobs.implement, jobs.publish]) {
-    assert.equal(job.steps.find((step) => step.name === "Check out selected execution base").with.ref,
-      "${{ needs.claim.outputs.repository_sha }}");
-  }
-  assert.deepEqual(jobs.report.needs, ["claim", "scope", "implement", "publish"]);
+  const run = jobs.implement.steps.map((step) => step.run ?? "").join("\n");
+  assert.match(run, /worker\.mjs claim/);
+  assert.match(run, /invoke-model\.mjs "\$DESIGN_MODEL"/);
+  assert.doesNotMatch(run, /publish-design|send-design-ready-email|worker\.mjs result/);
+  assert.equal(jobs.publish.needs, "implement");
+  assert.deepEqual(jobs.failure.needs, ["implement", "publish"]);
+  assert.match(jobs.failure.if, /failure\(\)/);
+  const failureRuns = jobs.failure.steps.map((step) => step.run ?? "").join("\n");
+  assert.match(failureRuns, /worker\.mjs result/);
+  assert.match(failureRuns, /send-design-ready-email\.mjs/);
 });
 test("claim authenticates with dedicated audience and saves exactly the approved snapshot", async (t) => {
   const env = await environment(t);
@@ -138,9 +130,6 @@ test("the implementation model receives no production database credentials or wo
     [],
     "Provider credentials stay outside the model job",
   );
-  const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
-  assert.equal(agent.with.sandbox, "workspace-write");
-  assert.equal(agent.with["safety-strategy"], "drop-sudo");
   for (const checkout of job.steps.filter((step) =>
     step.uses?.startsWith("actions/checkout"),
   )) {
@@ -148,39 +137,16 @@ test("the implementation model receives no production database credentials or wo
   }
 });
 
-test("scope verdicts are recorded before the workflow can start editing", async (t) => {
+test("a feedback revision claim hands its existing PR to publishing", async (t) => {
   const env = await environment(t);
-  const dir = join(env.RUNNER_TEMP, "technical-design-job");
-  await mkdir(dir);
-  const output = join(dir, "feedback-scope.json");
-  const workflow = parse(readFileSync(".github/workflows/implement-design.yml", "utf8"));
-  const gate = workflow.jobs.scope.steps.find(step => step.id === "assess");
-  assert.equal(gate.with.sandbox, "read-only");
-  const canEdit = (isRevision, recordedScope) => {
-    const condition = workflow.jobs.implement.if
-      .replace("cancelled()", "false")
-      .replace("needs.claim.outputs.claimed", "'true'")
-      .replace("github.run_attempt", "1")
-      .replace("needs.claim.outputs.preview_pr_number", isRevision ? "'17'" : "''")
-      .replace("needs.scope.result", "'success'")
-      .replace("needs.scope.outputs.in_scope", JSON.stringify(recordedScope));
-    return Function(`return (${condition})`)();
+  const revision = {
+    ...input,
+    previewPrNumber: 17,
+    job: { ...input.job, preview_job_id: "22345678-1234-4234-8234-123456789abc", feedback: "Adjust the blue" },
   };
-  assert.equal(canEdit(false, ""), true);
-  assert.equal(canEdit(true, ""), false);
-
-  for (const [modelOutput, scope] of [
-    [JSON.stringify({ scope: "in_scope" }), "in_scope"],
-    [JSON.stringify({ scope: "out_of_scope" }), "out_of_scope"],
-    [JSON.stringify({ scope: "unclear" }), "unclear"],
-    ["invalid output", "unavailable"],
-  ]) {
-    await writeFile(env.GITHUB_OUTPUT, "");
-    await writeFile(output, modelOutput);
-    const io = transport({ success: true });
-    await reportFeedbackScope({ ...env, SCOPE_CHECK_RESULT: "success" }, io.request);
-    assert.deepEqual(JSON.parse(io.calls[1].options.body), { status: "feedback_scope", scope });
-    const recordedScope = (await readFile(env.GITHUB_OUTPUT, "utf8")).trim().split("=")[1];
-    assert.equal(canEdit(true, recordedScope), scope === "in_scope");
-  }
+  await claimJob(env, transport(revision).request);
+  assert.match(await readFile(env.GITHUB_OUTPUT, "utf8"), /^preview_pr_number=17$/m);
+  for (const job of [{ ...revision.job, feedback: " " }, { ...revision.job, preview_job_id: "bad" }])
+    assert.throws(() => validateClaim({ ...revision, job }, id));
+  assert.throws(() => validateClaim({ ...revision, previewPrNumber: undefined }, id));
 });
