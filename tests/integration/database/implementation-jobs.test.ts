@@ -12,12 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { notifyDesignResult } from "../../../scripts/notify-design-result.mjs";
-import {
-  getResultEmail,
-  saveResultEmail,
-  markResultEmailSent,
-} from "../../../server/services/agent/implementation/result-email.service";
 import { randomUUID, createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
@@ -32,7 +26,6 @@ import {
   markTechnicalJobDispatched,
   claimTechnicalDesignJob,
   failTechnicalDesignJob,
-  reconcileTechnicalDesignRun,
   finishTechnicalDesignJob,
   recordTechnicalDesignPublication,
   getTechnicalDesignJobForDraft,
@@ -292,7 +285,6 @@ test("technical job claim is bound to one run and completion is validated and id
       p_run_attempt: 1,
     });
     assert.equal(duplicate.data, true);
-    await reconcileTechnicalDesignRun(client, job.id, run.runId, 1);
     assert.equal(
       (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!.status,
       "completed",
@@ -312,110 +304,6 @@ test("technical job claim is bound to one run and completion is validated and id
     await client.from("design_requests").delete().eq("id", request.id);
   }
 });
-
-for (const completedBeforeDispatch of [false, true]) {
-  test(`signed workflow completion fails a ${completedBeforeDispatch ? "dispatching" : "queued"} job without retrying`, async () => {
-    const client = localClient();
-    const userId = `technical-cancel-${randomUUID()}`;
-    const { data: request, error } = await client
-      .from("design_requests")
-      .insert({
-        canva_user_id: userId,
-        design_image: "https://project.supabase.co/storage/v1/object/public/website_designs/design.png",
-        instructions: "Make gallery blue",
-        requirements: [],
-        ambiguities: [],
-        clarifying_questions: [],
-      })
-      .select("id")
-      .single();
-    assert.ifError(error);
-    assert.ok(request);
-    try {
-      const submissionId = randomUUID();
-      await reserveAnalysis(client, {
-        requestId: request.id,
-        userId,
-        submissionId,
-        baseVersion: 0,
-        payloadHash: "cancel-hash",
-        limit: 4,
-      });
-      const ready = await finishAnalysis(client, {
-        requestId: request.id,
-        userId,
-        submissionId,
-        answers: [],
-        limit: 4,
-        analysis: {
-          response: "The gallery design is ready for implementation.",
-          requirements: ["Make gallery blue"],
-          ambiguities: [],
-          clarifying_questions: [],
-          ready: true,
-          plan: {
-            steps: [
-              { id: "step-1", action: "Make gallery blue", target: "/gallery" },
-            ],
-          },
-        },
-      });
-      const { job } = await reserveTechnicalDesignJob(client, {
-        requestId: request.id,
-        userId,
-        repositorySha: "b".repeat(40),
-        promptVersion: "1",
-        model: "test-model",
-      });
-      const runId = String(Date.now()) + "9";
-      if (!completedBeforeDispatch)
-        await markTechnicalJobDispatched(client, job.id, runId);
-      await reconcileTechnicalDesignRun(client, job.id, runId, 2);
-      assert.equal(
-        (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!.status,
-        completedBeforeDispatch ? "dispatching" : "queued",
-      );
-      if (!completedBeforeDispatch) {
-        await reconcileTechnicalDesignRun(client, job.id, runId + "1", 1);
-        assert.equal(
-          (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!
-            .status,
-          "queued",
-        );
-      }
-      await reconcileTechnicalDesignRun(client, job.id, runId, 1);
-      // A late successful dispatch response cannot resurrect a completed workflow.
-      if (completedBeforeDispatch)
-        await markTechnicalJobDispatched(client, job.id, runId);
-      assert.equal(
-        (await getTechnicalDesignJobForDraft(client, ready.draft!.id))!.status,
-        "failed",
-      );
-      assert.equal(
-        (
-          await claimTechnicalDesignJob(client, job.id, {
-            runId,
-            runAttempt: 1,
-          })
-        ).claimed,
-        false,
-      );
-      const replay = await reserveTechnicalDesignJob(client, {
-        requestId: request.id,
-        userId,
-        repositorySha: "c".repeat(40),
-        promptVersion: "2",
-        model: "changed-model",
-      });
-      assert.equal(replay.created, false);
-      assert.equal(replay.job.id, job.id);
-      assert.equal(replay.job.repository_sha, "b".repeat(40));
-      assert.equal(replay.job.status, "failed");
-    } finally {
-      await client.from("design_requests").delete().eq("id", request.id);
-    }
-  });
-}
 
 for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
   test(`approval preserves a ${dispatchOutcome} dispatch without sending another workflow`, async () => {
@@ -740,7 +628,7 @@ function implementGallery(context: Awaited<ReturnType<typeof claimTechnicalDesig
 }
 
 for (const outcome of ["ready", "failure"] as const) {
-  test(`approved technical job completes its ${outcome} flow and alerts the admin once`, async () => {
+  test(`approved technical job completes its ${outcome} flow`, async () => {
     const client = localClient();
     const userId = `email-flow-${randomUUID()}`;
     const design = await createDesignRequest(client, userId);
@@ -758,38 +646,8 @@ for (const outcome of ["ready", "failure"] as const) {
     const originalFetch = globalThis.fetch;
     const json = (value: unknown) => new Response(JSON.stringify(value));
     let designSha = "a".repeat(40);
-    let jobId = "";
-    const emails: Array<{ to: string[]; text: string }> = [];
-    const notificationEnv = {
-      GITHUB_REPOSITORY: config.repository,
-      GH_TOKEN: "github-token",
-      ADMIN_EMAIL: "admin@example.test",
-      RESEND_API_KEY: "test-key",
-      RESEND_FROM_EMAIL: "updates@example.test",
-      TECHNICAL_JOBS_BACKEND_URL: config.backendUrl,
-      ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example/token",
-      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-token",
-    };
-    const request = async (
-      input: RequestInfo | URL,
-      options?: RequestInit,
-    ): Promise<Response> => {
+    const request = async (input: RequestInfo | URL): Promise<Response> => {
       const url = new URL(String(input));
-      if (url.hostname === "oidc.example")
-        return json({ value: "signed-test-identity" });
-      if (url.hostname === "backend.example") {
-        assert.equal(url.pathname, `/api/agent/technical-jobs/${jobId}/email`);
-        const body = JSON.parse(String(options?.body));
-        if (body.action === "save")
-          return json(await saveResultEmail(client, jobId, body.email));
-        if (body.action === "sent")
-          return json(await markResultEmailSent(client, jobId));
-        return json(await getResultEmail(client, jobId));
-      }
-      if (url.hostname === "api.resend.com") {
-        emails.push(JSON.parse(String(options?.body)));
-        return json({ id: "sent-integration-email" });
-      }
       if (url.hostname !== "api.github.com")
         throw new Error(`Unexpected external request: ${url.origin}`);
       if (url.pathname.endsWith("/dispatches"))
@@ -805,26 +663,11 @@ for (const outcome of ["ready", "failure"] as const) {
         return json({ sha: "e".repeat(40) });
       throw new Error(`Unexpected GitHub request: ${url.pathname}`);
     };
-    const completedRun = {
-      id: outcome === "ready" ? 900 : 789,
-      actor: { login: "github-actions[bot]" },
-      head_sha: "e".repeat(40),
-      run_attempt: 1,
-      event: "workflow_dispatch",
-      status: "completed",
-      head_branch: "master",
-      conclusion: outcome === "ready" ? "success" : "failure",
-      path:
-        outcome === "ready"
-          ? ".github/workflows/verify-design-pr.yml"
-          : ".github/workflows/implement-design.yml",
-      display_title: "",
-    };
     try {
       await createReadyDraft(client, design.id, userId);
       vi.spyOn(globalThis, "fetch").mockImplementation((input, options) =>
         String(input).startsWith("https://api.github.com/")
-          ? request(input, options)
+          ? request(input)
           : originalFetch(input, options),
       );
       const approval = await executeDesignRequest(
@@ -833,7 +676,7 @@ for (const outcome of ["ready", "failure"] as const) {
         userId,
         config,
       );
-      jobId = approval.jobId;
+      const jobId = approval.jobId;
       const worker = { runId: "789", runAttempt: 1 };
       const claimed = await claimTechnicalDesignJob(client, jobId, worker);
       assert.equal(claimed.claimed, true);
@@ -842,29 +685,12 @@ for (const outcome of ["ready", "failure"] as const) {
         designSha = implementGallery(claimed);
         await recordTechnicalDesignPublication(client, jobId, worker, { prNumber: 17, head: designSha }, config);
         await finishTechnicalDesignJob(client, jobId, worker);
-        completedRun.display_title = `CI for design PR #17 at ${designSha} job ${jobId}`;
-        await notifyDesignResult(completedRun, notificationEnv, request);
       } else {
         await failTechnicalDesignJob(client, jobId, worker);
-        completedRun.display_title = `Technical design job ${jobId}`;
-        await notifyDesignResult(completedRun, notificationEnv, request);
       }
-      assert.equal(emails.length, 1);
-      assert.deepEqual(emails[0]!.to, ["admin@example.test"]);
-      if (outcome === "ready") {
-        assert.match(emails[0]!.text, /https:\/\/github.com\/owner\/repository\/pull\/17/);
-      } else {
-        assert.match(emails[0]!.text, /contact the developer/);
-        assert.match(emails[0]!.text, new RegExp(jobId));
-      }
-      const saved = await getResultEmail(client, jobId);
-      assert.ok(saved.email_sent_at);
-      await notifyDesignResult(completedRun, notificationEnv, request);
-      assert.equal(
-        emails.length,
-        1,
-        "replaying completion must not send another email",
-      );
+      const { data: job } = await client.from("technical_design_jobs").select("*").eq("id", jobId).single();
+      assert.equal(job!.status, outcome === "ready" ? "completed" : "failed");
+      assert.equal(job!.published_pr_number, outcome === "ready" ? 17 : null);
     } finally {
       await client.from("design_requests").delete().eq("id", design.id);
     }

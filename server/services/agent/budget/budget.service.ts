@@ -12,8 +12,7 @@ export function budgetStop() {
 
 type BudgetRpcs = Pick<Database["public"]["Functions"],
   | "reserve_budget" | "settle_budget" | "stop_budget" | "inspect_budget"
-  | "mark_budget_usage_uncertain" | "check_budget_for_dispatch"
-  | "authorize_budget_worker" | "complete_budget_worker" | "inspect_budget_worker"
+  | "mark_budget_usage_uncertain"
 >;
 
 async function callBudgetRpc<Name extends keyof BudgetRpcs>(
@@ -59,22 +58,6 @@ export function inspectBudget(client: SupabaseClient<Database>, args: BudgetRpcs
 
 export function markBudgetUsageUncertain(client: SupabaseClient<Database>, args: BudgetRpcs["mark_budget_usage_uncertain"]["Args"]) {
   return callBudgetRpc(client, "mark_budget_usage_uncertain", args);
-}
-
-export function checkBudgetForDispatch(client: SupabaseClient<Database>, args: BudgetRpcs["check_budget_for_dispatch"]["Args"]) {
-  return callBudgetRpc(client, "check_budget_for_dispatch", args);
-}
-
-export function authorizeBudgetWorker(client: SupabaseClient<Database>, args: BudgetRpcs["authorize_budget_worker"]["Args"]) {
-  return callBudgetRpc(client, "authorize_budget_worker", args);
-}
-
-export function completeBudgetWorker(client: SupabaseClient<Database>, args: BudgetRpcs["complete_budget_worker"]["Args"]) {
-  return callBudgetRpc(client, "complete_budget_worker", args);
-}
-
-export function inspectBudgetWorker(client: SupabaseClient<Database>, args: BudgetRpcs["inspect_budget_worker"]["Args"]) {
-  return callBudgetRpc(client, "inspect_budget_worker", args);
 }
 
 export function allowance() {

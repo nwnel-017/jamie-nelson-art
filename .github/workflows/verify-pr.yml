@@ -61,3 +61,29 @@ jobs:
       contents: read
     with:
       ref: ${{ needs.pr.outputs.head_sha }}
+
+  # Tell the artist whether the preview is ready or needs a developer.
+  email:
+    needs: [pr, ci]
+    if: always() && needs.pr.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted email code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Email the artist
+        env:
+          DESIGN_RESULT: ${{ needs.pr.result == 'success' && needs.ci.result == 'success' && 'pass' || 'fail' }}
+          TECHNICAL_JOB_ID: ${{ inputs.job_id }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          ARTIST_EMAIL: ${{ secrets.ARTIST_EMAIL }}
+        run: node scripts/send-design-ready-email.mjs

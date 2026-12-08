@@ -65,7 +65,6 @@ export default defineNuxtConfig({
     implementationModel: "",
     anthropicApiKey: "",
     planningInputTokenBound: "",
-    planningGithubWebhookSecret: "",
     aiProvider: "",
     aiApiKey: "",
     aiModel: "",
