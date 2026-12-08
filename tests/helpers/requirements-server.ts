@@ -21,6 +21,10 @@ export async function startRequirementsServer(
       return fakeCompletion();
     if (new URL(url).hostname === "api.openai.com")
       throw new Error(`Unexpected OpenAI request: ${url}`);
+    if (url === "https://api.anthropic.com/v1/models/claude-test")
+      return Response.json({ type: "model", id: "claude-test", max_input_tokens: 200000, max_tokens: 32000 });
+    if (new URL(url).hostname === "api.anthropic.com")
+      throw new Error(`Unexpected Anthropic request: ${url}`);
     if (url.startsWith("https://api.github.com/repos/test/portfolio/git/ref/heads/agent/design-"))
       return new Response(null, { status: 404 });
     if (url === "https://api.github.com/repos/test/portfolio/commits/master")
