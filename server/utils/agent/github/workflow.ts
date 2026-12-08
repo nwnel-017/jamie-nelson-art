@@ -4,9 +4,6 @@ import { HandoffError } from "../http/errors";
 export const PLANNING_WORKFLOW = "implement-design.yml";
 export const TECHNICAL_PROMPT_VERSION = "image-implementation-v1";
 
-const runner = z.enum(["codex", "claude-code"]);
-type Runner = z.infer<typeof runner>;
-
 export interface PlanningConnection {
   token: string;
   repository: string;
@@ -18,8 +15,7 @@ export interface PlanningConnection {
 
 export interface PlanningConfig extends PlanningConnection {
   model: string;
-  implementationRunner: Runner;
-  anthropic?: { apiKey: string; inputBound: string | number };
+  anthropic: { apiKey: string; inputBound: string | number };
   promptVersion: string;
 }
 
@@ -30,8 +26,6 @@ interface RuntimePlanningConfig {
   planningWorkflowRef: string;
   planningSourceRef: string;
   planningBackendUrl: string;
-  planningCodexModel: string;
-  implementationRunner?: string;
   implementationModel?: string;
   anthropicApiKey?: string;
   planningInputTokenBound?: string | number;
@@ -95,41 +89,18 @@ export function readPlanningConnection(config: RuntimePlanningConfig): PlanningC
 
 export function readPlanningConfig(config: RuntimePlanningConfig): PlanningConfig {
   const connection = readPlanningConnection(config);
-  const model = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
-  const implementationModel = config.implementationModel || config.planningCodexModel;
-  const anthropicApiKey = config.anthropicApiKey?.trim() ?? "";
   const result = z.object({
-    model,
-    implementationRunner: runner,
-  }).superRefine((selection, context) => {
-    const usesClaude = selection.implementationRunner === "claude-code";
-    if (usesClaude !== selection.model.startsWith("claude-")) {
-      context.addIssue({ code: "custom", path: ["model"], message: "Invalid runner/model configuration" });
-    }
-    if (usesClaude && !anthropicApiKey) {
-      context.addIssue({ code: "custom", path: ["anthropicApiKey"], message: "Missing Anthropic API key" });
-    }
+    NUXT_IMPLEMENTATION_MODEL: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+    NUXT_ANTHROPIC_API_KEY: z.string().trim().min(1),
   }).safeParse({
-    model: implementationModel,
-    implementationRunner: config.implementationRunner || "codex",
+    NUXT_IMPLEMENTATION_MODEL: config.implementationModel,
+    NUXT_ANTHROPIC_API_KEY: config.anthropicApiKey,
   });
-  if (!result.success) {
-    const environmentNames: Record<string, string> = {
-      model: config.implementationModel ? "NUXT_IMPLEMENTATION_MODEL" : "NUXT_PLANNING_CODEX_MODEL",
-      implementationRunner: "NUXT_IMPLEMENTATION_RUNNER",
-      anthropicApiKey: "NUXT_ANTHROPIC_API_KEY",
-    };
-    invalidPlanningConfig([...new Set(result.error.issues.map(
-      (issue) => environmentNames[String(issue.path[0])] ?? "planning configuration",
-    ))]);
-  }
-  const usesClaude = result.data.implementationRunner === "claude-code";
+  if (!result.success) invalidPlanningConfig(result.error.issues.map((issue) => String(issue.path[0])));
   return {
     ...connection,
-    ...result.data,
-    ...(usesClaude ? {
-      anthropic: { apiKey: anthropicApiKey, inputBound: config.planningInputTokenBound ?? 0 },
-    } : {}),
+    model: result.data.NUXT_IMPLEMENTATION_MODEL,
+    anthropic: { apiKey: result.data.NUXT_ANTHROPIC_API_KEY, inputBound: config.planningInputTokenBound ?? 0 },
     promptVersion: TECHNICAL_PROMPT_VERSION,
   };
 }

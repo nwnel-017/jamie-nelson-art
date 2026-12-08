@@ -60,8 +60,6 @@ export default defineNuxtConfig({
     planningWorkflowRef: "master",
     planningSourceRef: "master",
     planningBackendUrl: "",
-    planningCodexModel: "",
-    implementationRunner: "",
     implementationModel: "",
     anthropicApiKey: "",
     planningInputTokenBound: "",

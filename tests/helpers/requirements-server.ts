@@ -58,7 +58,8 @@ export async function startRequirementsServer(
       planningWorkflowRef: "master",
       planningSourceRef: "master",
       planningBackendUrl: "https://portfolio.example",
-      planningCodexModel: "test-model",
+      implementationModel: "claude-test",
+      anthropicApiKey: "test-key",
       planningInputTokenBound: 1050000,
     }),
   });

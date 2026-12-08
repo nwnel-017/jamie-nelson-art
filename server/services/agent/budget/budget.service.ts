@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
-import { providerEndpoint, matchesResponseModel } from "@server/utils/agent/models/provider-endpoint";
 import { HandoffError } from "@server/utils/agent/http/errors";
 
 export const budgetStopMessage =
@@ -70,92 +69,6 @@ export function positiveTokenCount(value: unknown) {
   return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 0;
 }
 
-interface ResponsesConfig {
-  aiProvider: string;
-  aiModel: string;
-  aiApiKey: string;
-  providerBaseUrl: string;
-  planningInputTokenBound: string | number;
-  aiMaxOutputTokens: string | number;
-}
-
-function localTool(tool: unknown): boolean {
-  if (!tool || typeof tool !== "object") return false;
-  const value = tool as Record<string, unknown>;
-  return ["function", "custom"].includes(String(value.type)) && typeof value.name === "string" && !!value.name.trim();
-}
-
-function supportedTool(tool: unknown): boolean {
-  if (localTool(tool)) return true;
-  if (!tool || typeof tool !== "object") return false;
-  const value = tool as Record<string, unknown>;
-  return value.type === "namespace" && typeof value.name === "string" && !!value.name.trim() &&
-    Object.keys(value).every(key => ["type", "name", "description", "tools"].includes(key)) &&
-    Array.isArray(value.tools) && value.tools.every(localTool);
-}
-
-// External workers forward their inference through this Responses transport.
-export async function budgetResponse(
-  config: ResponsesConfig,
-  client: SupabaseClient<Database>,
-  id: string,
-  owner: string,
-  stage: "analysis" | "clarification" | "implementation" | "verification",
-  body: Record<string, unknown>,
-  request: typeof fetch = fetch,
-  workerScope?: string,
-): Promise<Response> {
-  const keys = new Set(["model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text", "stream", "store", "include", "prompt_cache_key", "service_tier", "max_output_tokens", "truncation", "metadata", "client_metadata"]);
-  const tools = body.tools as Array<Record<string, unknown>> | undefined;
-  const boundedInput = Array.isArray(body.input) && body.input.every((item) => {
-    if (!item || typeof item !== "object") return false;
-    if (item.type === "message" || (!item.type && item.role)) {
-      return typeof item.content === "string" || (Array.isArray(item.content) && item.content.every((part: Record<string, unknown>) =>
-        part && ["input_text", "output_text", "input_image"].includes(String(part.type)) && !part.file_id));
-    }
-    return ["reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "compaction"].includes(item.type);
-  });
-  let imageCount = 0;
-  let validImages = true;
-  JSON.stringify(body.input, (_key, value) => {
-    if (value?.type === "input_image") {
-      imageCount++;
-      validImages &&= typeof value.image_url === "string" &&
-        [undefined, "auto", "low", "high", "original"].includes(value.detail);
-    }
-    return value;
-  });
-  const endpoint = providerEndpoint(config.providerBaseUrl, "responses");
-  const supported = validImages && imageCount <= 1500 && boundedInput && config.aiProvider === "responses" &&
-    !!config.aiModel.trim() &&
-    body.model === config.aiModel &&
-    !!config.aiApiKey.trim() &&
-    Object.keys(body).every((key) => keys.has(key)) &&
-    (!body.service_tier || body.service_tier === "default") &&
-    (!body.store || body.store === false) &&
-    (!tools || (Array.isArray(tools) && tools.every(supportedTool))) &&
-    (body.stream === undefined || typeof body.stream === "boolean") &&
-    (body.max_output_tokens === undefined || (Number.isSafeInteger(body.max_output_tokens) && Number(body.max_output_tokens) >= 16));
-  const limit = allowance();
-  const inputBound = positiveTokenCount(config.planningInputTokenBound);
-  const outputCap = positiveTokenCount(config.aiMaxOutputTokens);
-  if (!supported || !endpoint || !inputBound || outputCap < 16) {
-    await stopBudget(client, { p_id: id, p_owner: owner, p_reason: (!inputBound || outputCap < 16) ? "invalid_configuration" : "unsupported_provider" });
-    throw budgetStop();
-  }
-  const stream = body.stream === true;
-  return budgetWorkerCall(
-    client, id, owner, stage, workerScope, limit, inputBound,
-    Math.min(Number(body.max_output_tokens ?? outputCap), outputCap), stream,
-    (admittedOutput, requestId) => request(endpoint, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(300_000),
-      headers: { Authorization: `Bearer ${config.aiApiKey}`, "Content-Type": "application/json", "X-Client-Request-Id": requestId },
-      body: JSON.stringify({ ...body, service_tier: "default", max_output_tokens: admittedOutput, store: false, truncation: "disabled" }),
-    }),
-    (bytes) => responsesUsage(bytes, stream, config.aiModel),
-  );
-}
-
 export function readStreamEvents(bytes: Buffer) {
   return bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
     const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
@@ -165,34 +78,6 @@ export function readStreamEvents(bytes: Buffer) {
     if (name && name !== event.type) throw new Error("Inconsistent stream event");
     return [event];
   });
-}
-
-function responsesUsage(bytes: Buffer, stream: boolean, model: string) {
-  let result;
-  if (stream) {
-    const events = readStreamEvents(bytes);
-    const terminals = events.filter((item) => ["response.completed", "response.incomplete", "response.failed"].includes(item.type));
-    if (terminals.length !== 1 || events.at(-1) !== terminals[0] || events.some((item) => item.type === "error")) throw new Error("Unknown stream usage");
-    const terminal = terminals[0].response;
-    if (terminals[0].type !== `response.${terminal?.status}` ||
-      events.some((item) => (item.response && item.response.id !== terminal?.id) || (item.response_id !== undefined && item.response_id !== terminal?.id)))
-      throw new Error("Inconsistent stream usage");
-    result = terminal;
-  } else result = JSON.parse(bytes.toString("utf8"));
-  const usage = result?.usage;
-  if (!result || !matchesResponseModel(model, result.model) ||
-    result.service_tier !== "default" || typeof result.id !== "string" || !result.id.trim() ||
-    !["completed", "incomplete", "failed"].includes(result.status) || !usage ||
-    ![usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.input_tokens_details?.cached_tokens].every((n) => Number.isSafeInteger(n) && n >= 0) ||
-    usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
-    usage.input_tokens_details.cached_tokens > usage.input_tokens ||
-    (usage.output_tokens_details?.reasoning_tokens !== undefined &&
-      (!Number.isSafeInteger(usage.output_tokens_details.reasoning_tokens) || usage.output_tokens_details.reasoning_tokens < 0 || usage.output_tokens_details.reasoning_tokens > usage.output_tokens))) throw new Error("Unknown usage");
-  return {
-    input: usage.input_tokens,
-    cached: usage.input_tokens_details.cached_tokens,
-    output: usage.output_tokens,
-  };
 }
 
 export async function budgetWorkerCall(

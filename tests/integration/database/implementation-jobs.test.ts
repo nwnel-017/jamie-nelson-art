@@ -34,14 +34,29 @@ import {
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+const claudeModel = "claude-test";
+const anthropic = { apiKey: "test-key", inputBound: 1_050_000 };
+
+// Stand-in for the Anthropic model lookup.
+function claudeModelInfo(input: RequestInfo | URL) {
+  if (String(input) !== `https://api.anthropic.com/v1/models/${claudeModel}`) return;
+  return Response.json({ type: "model", id: claudeModel, max_input_tokens: 200_000, max_tokens: 32_000 });
+}
+
 // Successful handoff fixtures must include authoritative implementation usage.
 async function settleImplementation(client: ReturnType<typeof localClient>, id: string, owner: string) {
-  const { budgetResponse } = await import("../../../server/services/agent/budget/budget.service");
+  const { budgetMessages } = await import("../../../server/services/agent/budget/messages.service");
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
-  await budgetResponse({ aiProvider: "responses", planningInputTokenBound: 1050000, aiMaxOutputTokens: 8192, aiModel: "gpt-5.4", providerBaseUrl: "https://api.openai.com/v1", aiApiKey: "fake" }, client, id, owner, "implementation", { model: "gpt-5.4", input: [] }, async () => new Response(JSON.stringify({
-    id: "resp_fixture", model: "gpt-5.4", service_tier: "default", status: "completed",
-    usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 } },
-  })));
+  const events = [
+    { type: "message_start", message: { type: "message", id: "msg_fixture", model: claudeModel, usage: { input_tokens: 10, output_tokens: 1 } } },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+    { type: "message_stop" },
+  ];
+  await budgetMessages(
+    { model: claudeModel, apiKey: anthropic.apiKey, inputBound: anthropic.inputBound, outputCap: 8192 },
+    client, id, owner, { model: claudeModel, messages: [], max_tokens: 1000, stream: true }, undefined,
+    async (input) => claudeModelInfo(input) ?? new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")),
+  );
 }
 
 function localClient() {
@@ -384,13 +399,15 @@ for (const dispatchOutcome of ["rejected", "uncertain"] as const) {
         workflowRef: "master",
         sourceRef: "master",
         backendUrl: "https://backend.example",
-        model: "test-model",
-        implementationRunner: "codex" as const,
+        model: claudeModel,
+        anthropic,
         promptVersion: "image-implementation-v1",
       };
       const originalFetch = globalThis.fetch;
       let githubCalls = 0;
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const model = claudeModelInfo(input);
+        if (model) return model;
         const url = new URL(String(input));
         if (url.hostname !== "api.github.com")
           return originalFetch(input, init);
@@ -522,8 +539,7 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       sourceRef: "master",
       backendUrl: "https://backend.example",
       model: "claude-sonnet-4-5",
-      implementationRunner: "claude-code" as const,
-      anthropic: { apiKey: "test-key", inputBound: 1_050_000 },
+      anthropic,
       promptVersion: "image-implementation-v1",
     };
     const originalFetch = globalThis.fetch;
@@ -574,11 +590,10 @@ test("approval dispatches a ready draft once and records the GitHub run ID", asy
       status: "queued",
     });
     assert.equal(job!.status, "queued");
-    assert.equal(job!.implementation_runner, "claude-code");
     assert.equal(job!.model, "claude-sonnet-4-5-20250929");
     claudeAvailable = false;
     assert.deepEqual(await executeDesignRequest(client, request.id, userId, {
-      ...planningConfig, implementationRunner: "codex", model: "replacement-model",
+      ...planningConfig, model: "replacement-model",
     }), approval);
     assert.equal(job!.github_run_id, "789");
     assert.equal(githubCalls, 3, "Check the Design branch, resolve the base and dispatch once");
@@ -664,8 +679,8 @@ for (const outcome of ["ready", "failure"] as const) {
       workflowRef: "master",
       sourceRef: "master",
       backendUrl: "https://backend.example",
-      model: "test-model",
-      implementationRunner: "codex" as const,
+      model: claudeModel,
+      anthropic,
       promptVersion: "technical-instructions-v1",
     };
     const originalFetch = globalThis.fetch;
@@ -690,10 +705,10 @@ for (const outcome of ["ready", "failure"] as const) {
     };
     try {
       await createReadyDraft(client, design.id, userId);
-      vi.spyOn(globalThis, "fetch").mockImplementation((input, options) =>
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) =>
         String(input).startsWith("https://api.github.com/")
           ? request(input)
-          : originalFetch(input, options),
+          : claudeModelInfo(input) ?? originalFetch(input, options),
       );
       const approval = await executeDesignRequest(
         client,

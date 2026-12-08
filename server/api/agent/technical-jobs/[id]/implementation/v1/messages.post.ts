@@ -16,7 +16,6 @@ export default defineEventHandler(async (event) => {
     const client = serverSupabaseServiceRole<Database>(event);
     // Admission itself owns overlap handling; inspection must not disturb an active call.
     const { job, owner } = await workerBudget(client, id, run, false, true);
-    if (job.implementation_runner !== "claude-code") throw new HandoffError(403, "This job requires Codex.");
     const body = await readAgentBody(event, 16 * 1024 * 1024, "Implementation request too large.") as Record<string, unknown>;
     const config = useRuntimeConfig(event);
     return await budgetMessages({

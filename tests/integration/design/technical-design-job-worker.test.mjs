@@ -19,7 +19,6 @@ const input = {
     repository_sha: "a".repeat(40),
     prompt_version: "image-implementation-v1",
     model: "test-model",
-    implementation_runner: "claude-code",
   },
   designRequest: {},
 };
