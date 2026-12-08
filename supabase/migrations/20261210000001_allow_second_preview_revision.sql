@@ -16,7 +16,7 @@ begin
   select job.* into preview from public.technical_design_jobs job
     join public.design_analyses draft on draft.id = job.design_analysis_id
     where job.design_request_id = p_design_id and job.published_head_sha is not null
-      and job.status = 'completed' and job.result_email->>'outcome' = 'ready'
+      and job.status = 'completed'
     order by draft.version desc, job.revision desc limit 1;
   if not found or preview.published_head_sha is distinct from p_head or exists (
       select 1 from public.technical_design_jobs job
@@ -29,11 +29,11 @@ begin
 
   select * into revision_job from public.technical_design_jobs where preview_job_id = preview.id;
   if found then
-    return jsonb_build_object('state', case
-      when revision_job.status = 'failed' or revision_job.result_email->>'outcome' = 'failure'
-        -- An unconfirmed dispatch that never started needs a developer.
-        or (revision_job.status = 'dispatching' and revision_job.created_at < now() - interval '1 hour')
-        then 'manual_review' else 'received' end);
+    -- A revision whose run never finished is handed to a developer (same timeout as the job service).
+    select * into revision_job from jsonb_populate_record(
+      null::public.technical_design_jobs, public.expire_technical_design_job(revision_job.id, 120));
+    return jsonb_build_object('state', case when revision_job.status = 'failed'
+      then 'manual_review' else 'received' end);
   end if;
   if p_feedback is null then
     return jsonb_build_object('state', 'available', 'pr_number', preview.published_pr_number);

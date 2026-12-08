@@ -36,7 +36,6 @@ export type Database = {
           revision: number
           preview_job_id: string | null
           feedback: string | null
-          feedback_scope: string | null
           prompt_version: string
           model: string
           status: string
@@ -44,8 +43,6 @@ export type Database = {
           github_run_attempt: number | null
           published_pr_number: number | null
           published_head_sha: string | null
-          result_email: Json | null
-          email_sent_at: string | null
           error: string | null
           created_at: string
           updated_at: string
@@ -63,13 +60,10 @@ export type Database = {
           revision?: number
           preview_job_id?: string | null
           feedback?: string | null
-          feedback_scope?: string | null
           github_run_id?: string | null
           github_run_attempt?: number | null
           published_pr_number?: number | null
           published_head_sha?: string | null
-          result_email?: Json | null
-          email_sent_at?: string | null
           error?: string | null
           created_at?: string
           updated_at?: string
@@ -84,7 +78,6 @@ export type Database = {
           revision?: number
           preview_job_id?: string | null
           feedback?: string | null
-          feedback_scope?: string | null
           prompt_version?: string
           model?: string
           status?: string
@@ -92,8 +85,6 @@ export type Database = {
           github_run_attempt?: number | null
           published_pr_number?: number | null
           published_head_sha?: string | null
-          result_email?: Json | null
-          email_sent_at?: string | null
           error?: string | null
           created_at?: string
           updated_at?: string
@@ -442,7 +433,6 @@ export type Database = {
     }
     Functions: {
       authorize_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string; p_run_id: string; p_stage: string; p_head: string; p_allowance: number; p_input_bound: number }; Returns: Json }
-      check_budget_for_dispatch: { Args: { p_id: string; p_owner: string; p_allowance: number; p_input_bound: number }; Returns: Json }
       complete_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
       inspect_budget: { Args: { p_id: string; p_owner: string }; Returns: Json }
       inspect_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
@@ -450,15 +440,14 @@ export type Database = {
       reserve_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_stage: string; p_allowance: number; p_input_bound: number; p_max_output_tokens: number; p_require_full_output?: boolean; p_worker_scope?: string }; Returns: Json }
       settle_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_input_tokens: number; p_cached_tokens: number; p_output_tokens: number }; Returns: Json }
       stop_budget: { Args: { p_id: string; p_owner: string; p_reason: string }; Returns: Json }
-      reconcile_technical_design_run: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: undefined }
       reserve_technical_design_job: { Args: { p_request_id: string; p_user_id: string; p_repository_sha: string; p_prompt_version: string; p_model: string }; Returns: Json }
       record_technical_design_job_dispatch: { Args: { p_job_id: string; p_run_id: string | null; p_failed: boolean }; Returns: undefined }
       claim_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: Json }
       submit_preview_feedback: { Args: { p_design_id: string; p_head: string; p_feedback: string | null }; Returns: Json }
-      record_preview_feedback_scope: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_scope: string }; Returns: boolean }
       record_technical_design_publication: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_pr_number: number; p_head_sha: string }; Returns: boolean }
       finish_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: boolean }
       fail_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_error: string }; Returns: boolean }
+      expire_technical_design_job: { Args: { p_job_id: string; p_timeout_minutes: number }; Returns: Json }
       reserve_design_analysis: { Args: { p_request_id: string; p_user_id: string; p_submission_id: string; p_base_version: number; p_payload_hash: string; p_limit: number }; Returns: Json }
       finish_design_analysis: { Args: { p_request_id: string; p_user_id: string; p_submission_id: string; p_analysis: Json; p_answers: Json }; Returns: number }
       fail_design_analysis: { Args: { p_request_id: string; p_user_id: string; p_submission_id: string }; Returns: undefined }

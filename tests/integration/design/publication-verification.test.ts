@@ -19,7 +19,7 @@ import { publishDesign } from "../../../scripts/publish-design.mjs";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const workflow = (name: string) =>
   parse(readFileSync(join(root, `.github/workflows/${name}.yml`), "utf8"));
-const ci = workflow("verify-design-pr");
+const ci = workflow("verify-pr");
 const implementation = workflow("implement-design");
 const design = "12345678-1234-4234-8234-123456789abc";
 const jobId = "12345678-1234-4234-8234-123456789abd";
@@ -144,7 +144,7 @@ if (args[0] === 'workflow' && process.env.FAIL_DISPATCH === 'true') process.exit
       assert.equal(dispatches(calls()).length, previousDispatches);
       return Response.json({ success: true });
     });
-    const [, , dispatch] = implementation.jobs.report.steps;
+    const dispatch = implementation.jobs.publish.steps.at(-1);
     const dispatched = run(dispatch.run, {
       TECHNICAL_JOB_ID: jobId,
       HEAD_SHA: published.head,
@@ -165,7 +165,7 @@ const assertDispatch = (args: Call, sha: string) => {
   assert.deepEqual(args.slice(0, 5), [
     "workflow",
     "run",
-    "verify-design-pr.yml",
+    "verify-pr.yml",
     "--ref",
     "trusted-workflows",
   ]);
@@ -180,11 +180,13 @@ const assertDispatch = (args: Call, sha: string) => {
 
 describe("design publication and CI handoff", () => {
   test("CI dispatch follows authoritative implementation reporting", () => {
-    const steps = implementation.jobs.report.steps;
+    const steps = implementation.jobs.publish.steps;
     const report = steps.findIndex((step: { run?: string }) => step.run?.endsWith(" result"));
     const dispatch = steps.findIndex((step: { run?: string }) => step.run?.includes("gh workflow run"));
     assert.ok(report > -1 && report < dispatch);
-    assert.match(steps[dispatch].if, /needs.publish.result == 'success'/);
+    assert.equal(dispatch, steps.length - 1);
+    // Runs only when every earlier publish step succeeded.
+    assert.equal(steps[dispatch].if, undefined);
   });
 
   test("CI binds the expected commit to the dispatch input", () => {

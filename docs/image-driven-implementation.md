@@ -35,16 +35,10 @@ Implementation of the image-driven design flow from [issue #28](https://github.c
 - Update focused tests for image delivery/failure, approved scope, direct Implementation handoff, and CI handoff.
 - Run relevant tests, lint, typecheck, and production build before opening a PR.
 
-## Implementation details to verify
+## Image input
 
-- Download the approved image from its public Supabase bucket URL before starting Codex, validate it, and attach the local file using `codex exec --image` through the action's `codex-args`.
-
-## Image input evidence
-
-- [Codex CLI reference](https://developers.openai.com/codex/cli/reference/): `--image` attaches image files to the prompt.
-- [Codex exec source](https://github.com/openai/codex/blob/main/codex-rs/exec/src/cli.rs): image inputs are file paths.
-- [Pinned Codex action inputs](https://github.com/openai/codex-action/blob/bdf19a4a223ec2549a3e2274a0cf61556bc07675/action.yml): `codex-args` forwards extra arguments to `codex exec`; `codex-version` is optional.
-- Recommendation: retain the public bucket as storage, download once in workflow preparation, and attach the downloaded image. A URL included in prompt text is not a documented image attachment mechanism. This recommendation is based on documentation and source inspection.
+- Download the approved image from its public Supabase bucket URL during workflow preparation and validate it.
+- `scripts/invoke-model.mjs` attaches the downloaded image to Claude Code's first message as a base64 image block. A URL in prompt text is not an image attachment.
 
 ## Runtime and verification
 

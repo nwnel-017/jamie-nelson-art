@@ -5,7 +5,7 @@ import type { Database, Json } from "#types/supabase/database";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   requirePlanningPullRequest,
-  type PlanningConfig,
+  type PlanningConnection,
 } from "@server/utils/agent/github/workflow";
 
 type Client = SupabaseClient<Database>;
@@ -26,6 +26,25 @@ export async function getTechnicalDesignJobForDraft(
   if (error)
     throw new HandoffError(500, "Could not load the design implementation job.");
   return data;
+}
+
+// Longer than the workflow's job time limits, so a live run is never expired.
+const JOB_TIMEOUT_MINUTES = 120;
+
+// Fail a job whose GitHub run stopped without reporting a result.
+export async function expireStaleTechnicalDesignJob(
+  supabase: Client,
+  job: TechnicalDesignJob,
+  timeoutMinutes = JOB_TIMEOUT_MINUTES,
+): Promise<TechnicalDesignJob> {
+  if (!["dispatching", "queued", "running"].includes(job.status)) return job;
+  const { data, error } = await supabase.rpc("expire_technical_design_job", {
+    p_job_id: job.id,
+    p_timeout_minutes: timeoutMinutes,
+  });
+  if (error || !data)
+    throw new HandoffError(500, "Could not check the design implementation job.");
+  return data as unknown as TechnicalDesignJob;
 }
 
 export async function reserveTechnicalDesignJob(
@@ -161,7 +180,7 @@ export async function recordTechnicalDesignPublication(
   jobId: string,
   run: PlanningRun,
   publication: { prNumber: number; head: string },
-  config: PlanningConfig,
+  config: PlanningConnection,
 ) {
   const { job } = await workerBudget(supabase, jobId, run, true);
   await requirePlanningPullRequest(config, { ...publication, designId: job.design_request_id });
@@ -201,22 +220,4 @@ export async function failTechnicalDesignJob(
       "PLANNING_JOB_CONFLICT",
     );
   return { success: true };
-}
-
-export async function reconcileTechnicalDesignRun(
-  supabase: Client,
-  jobId: string,
-  runId: string,
-  runAttempt: number,
-): Promise<void> {
-  const { error } = await supabase.rpc("reconcile_technical_design_run", {
-    p_job_id: jobId,
-    p_run_id: runId,
-    p_run_attempt: runAttempt,
-  });
-  if (error)
-    throw new HandoffError(
-      500,
-      "Could not reconcile the design implementation workflow.",
-    );
 }

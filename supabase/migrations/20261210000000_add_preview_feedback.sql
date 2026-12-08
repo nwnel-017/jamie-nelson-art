@@ -4,10 +4,9 @@ alter table public.technical_design_jobs
   add column revision integer not null default 0 check (revision >= 0),
   add column preview_job_id uuid unique references public.technical_design_jobs(id) on delete cascade,
   add column feedback text check (char_length(btrim(feedback)) between 1 and 4000),
-  add column feedback_scope text check (feedback_scope in ('in_scope', 'out_of_scope', 'unclear', 'unavailable')),
   add constraint technical_design_jobs_draft_revision unique (design_analysis_id, revision),
   add constraint technical_design_jobs_feedback_pair check (
-    (revision = 0 and preview_job_id is null and feedback is null and feedback_scope is null)
+    (revision = 0 and preview_job_id is null and feedback is null)
     or (revision > 0 and preview_job_id is not null and feedback is not null)
   );
 
@@ -45,7 +44,7 @@ begin
   select job.* into preview from public.technical_design_jobs job
     join public.design_analyses draft on draft.id = job.design_analysis_id
     where job.design_request_id = p_design_id and job.published_head_sha is not null
-      and job.status = 'completed' and job.result_email->>'outcome' = 'ready'
+      and job.status = 'completed'
     order by draft.version desc, job.revision desc limit 1;
   if not found or preview.published_head_sha is distinct from p_head or exists (
       select 1 from public.technical_design_jobs job
@@ -58,11 +57,11 @@ begin
 
   select * into revision_job from public.technical_design_jobs where preview_job_id = preview.id;
   if found then
-    return jsonb_build_object('state', case
-      when revision_job.status = 'failed' or revision_job.result_email->>'outcome' = 'failure'
-        -- An unconfirmed dispatch that never started needs a developer.
-        or (revision_job.status = 'dispatching' and revision_job.created_at < now() - interval '1 hour')
-        then 'manual_review' else 'received' end);
+    -- A revision whose run never finished is handed to a developer (same timeout as the job service).
+    select * into revision_job from jsonb_populate_record(
+      null::public.technical_design_jobs, public.expire_technical_design_job(revision_job.id, 120));
+    return jsonb_build_object('state', case when revision_job.status = 'failed'
+      then 'manual_review' else 'received' end);
   end if;
   if p_feedback is null then
     return jsonb_build_object('state', 'available', 'pr_number', preview.published_pr_number);
@@ -90,33 +89,7 @@ begin
   return jsonb_build_object('state', 'created', 'job_id', revision_job.id);
 end; $$;
 
-create function public.record_preview_feedback_scope(
-  p_job_id uuid, p_run_id text, p_run_attempt integer, p_scope text
-)
-returns boolean language sql security definer set search_path = '' as $$
-  with decision as (
-    update public.technical_design_jobs
-      set feedback_scope = p_scope,
-        status = case when p_scope = 'in_scope' then 'running' else 'failed' end,
-        finished_at = case when p_scope <> 'in_scope' then now() end,
-        error = case p_scope
-          when 'out_of_scope' then 'Feedback is outside the approved requirements.'
-          when 'unclear' then 'Feedback needs clarification against the approved requirements.'
-          when 'unavailable' then 'The feedback scope could not be verified.'
-        end
-      where id = p_job_id and preview_job_id is not null
-        and github_run_id = p_run_id and github_run_attempt = p_run_attempt
-        and status = 'running' and feedback_scope is null
-        and p_scope in ('in_scope', 'out_of_scope', 'unclear', 'unavailable')
-      returning id
-  )
-  select exists (select 1 from decision)
-    or exists (
-      select 1 from public.technical_design_jobs where id = p_job_id
-        and github_run_id = p_run_id and github_run_attempt = p_run_attempt and feedback_scope = p_scope
-    );
-$$;
-
+-- A revision may only add a new commit to its preview's PR.
 create or replace function public.record_technical_design_publication(
   p_job_id uuid, p_run_id text, p_run_attempt integer, p_pr_number bigint, p_head_sha text
 )
@@ -131,7 +104,7 @@ returns boolean language sql security definer set search_path = '' as $$
           job.published_pr_number = p_pr_number and job.published_head_sha = p_head_sha
         ))
         and (job.preview_job_id is null or (
-          job.feedback_scope = 'in_scope' and p_head_sha <> job.repository_sha and exists (
+          p_head_sha <> job.repository_sha and exists (
             select 1 from public.technical_design_jobs preview
               where preview.id = job.preview_job_id and preview.published_pr_number = p_pr_number
           )
@@ -141,8 +114,6 @@ returns boolean language sql security definer set search_path = '' as $$
   select exists (select 1 from publication);
 $$;
 
-revoke all on function public.submit_preview_feedback(uuid,text,text), public.record_preview_feedback_scope(uuid,text,integer,text)
-  from public, anon, authenticated;
-grant execute on function public.submit_preview_feedback(uuid,text,text), public.record_preview_feedback_scope(uuid,text,integer,text)
-  to service_role;
+revoke all on function public.submit_preview_feedback(uuid,text,text) from public, anon, authenticated;
+grant execute on function public.submit_preview_feedback(uuid,text,text) to service_role;
 notify pgrst, 'reload schema';
