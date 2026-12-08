@@ -137,16 +137,11 @@ test("the implementation model receives no production database credentials or wo
   }
 });
 
-test("a feedback revision claim hands its existing PR to publishing", async (t) => {
+test("a revision claim requires feedback", async (t) => {
   const env = await environment(t);
-  const revision = {
-    ...input,
-    previewPrNumber: 17,
-    job: { ...input.job, preview_job_id: "22345678-1234-4234-8234-123456789abc", feedback: "Adjust the blue" },
-  };
+  const revision = { ...input, job: { ...input.job, revision: 1, feedback: "Adjust the blue" } };
   await claimJob(env, transport(revision).request);
-  assert.match(await readFile(env.GITHUB_OUTPUT, "utf8"), /^preview_pr_number=17$/m);
-  for (const job of [{ ...revision.job, feedback: " " }, { ...revision.job, preview_job_id: "bad" }])
-    assert.throws(() => validateClaim({ ...revision, job }, id));
-  assert.throws(() => validateClaim({ ...revision, previewPrNumber: undefined }, id));
+  assert.match(await readFile(env.GITHUB_OUTPUT, "utf8"), /^claimed=true$/m);
+  for (const feedback of [undefined, null, " "])
+    assert.throws(() => validateClaim({ ...revision, job: { ...revision.job, feedback } }, id));
 });

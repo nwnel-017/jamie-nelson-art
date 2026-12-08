@@ -15,7 +15,6 @@ vi.mock("#supabase/server", () => ({
 }));
 
 const designId = "12345678-1234-4234-8234-123456789abc";
-const head = "a".repeat(40);
 const config = {
   public: { admin: "artist@example.test", isVercelPreview: true },
   planningGithubToken: "test-token",
@@ -40,7 +39,6 @@ function request(body: unknown) {
 function preview() {
   vi.stubEnv("VERCEL_ENV", "preview");
   vi.stubEnv("VERCEL_GIT_COMMIT_REF", `agent/design-${designId}`);
-  vi.stubEnv("VERCEL_GIT_COMMIT_SHA", head);
   vi.stubGlobal("useRuntimeConfig", () => config);
   vi.mocked(serverSupabaseUser).mockResolvedValue({
     email: config.public.admin,
@@ -53,81 +51,43 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("requires the artist session and the exact preview commit before checking eligibility", async () => {
+test("requires a design preview and the artist session before checking eligibility", async () => {
   preview();
   vi.mocked(serverSupabaseUser).mockResolvedValueOnce(null);
-  await expect(
-    request({ head, feedback: "Adjust the blue" }),
-  ).rejects.toMatchObject({ statusCode: 401 });
+  await expect(request({ feedback: "Adjust the blue" })).rejects.toMatchObject({
+    statusCode: 401,
+  });
   vi.mocked(serverSupabaseUser).mockResolvedValueOnce({
     email: "other@example.test",
   } as never);
-  await expect(
-    request({ head, feedback: "Adjust the blue" }),
-  ).rejects.toMatchObject({ statusCode: 403 });
-  await expect(
-    request({ head: "b".repeat(40), feedback: "Adjust the blue" }),
-  ).rejects.toMatchObject({ statusCode: 409 });
-  await expect(request({ head, feedback: "  " })).rejects.toMatchObject({
+  await expect(request({ feedback: "Adjust the blue" })).rejects.toMatchObject({
+    statusCode: 403,
+  });
+  await expect(request({ feedback: "  " })).rejects.toMatchObject({
     statusCode: 422,
   });
   vi.stubEnv("VERCEL_ENV", "production");
-  await expect(
-    request({ head, feedback: "Adjust the blue" }),
-  ).rejects.toMatchObject({ statusCode: 404 });
+  await expect(request({ feedback: "Adjust the blue" })).rejects.toMatchObject({
+    statusCode: 404,
+  });
   expect(serverSupabaseServiceRole).not.toHaveBeenCalled();
 });
 
-test("the live same-repository PR head must match before feedback is recorded", async () => {
-  preview();
-  const database = vi.fn(async () =>
-    Response.json({ state: "available", pr_number: 17 }),
-  );
-  const github = vi.fn(async () =>
-    Response.json({
-      state: "open",
-      head: {
-        ref: `agent/design-${designId}`,
-        sha: "b".repeat(40),
-        repo: { full_name: "owner/repo" },
-      },
-    }),
-  );
-  vi.stubGlobal("fetch", github);
-  vi.mocked(serverSupabaseServiceRole).mockReturnValue(
-    createClient("http://localhost:54321", "test-key", {
-      global: { fetch: database },
-    }),
-  );
-
-  await expect(
-    request({ head, feedback: "Adjust the blue" }),
-  ).rejects.toMatchObject({ statusCode: 409 });
-  expect(github).toHaveBeenCalledOnce();
-  expect(database).toHaveBeenCalledOnce();
-});
-
-test("a PR that advances during reservation fails the revision without dispatching", async () => {
+test("feedback is built from the design branch tip and dispatched with the new job", async () => {
   preview();
   const jobId = "22345678-1234-4234-8234-123456789abc";
+  const tip = "b".repeat(40);
   const database = vi
     .fn()
-    .mockResolvedValueOnce(Response.json({ state: "available", pr_number: 17 }))
     .mockResolvedValueOnce(Response.json({ state: "created", job_id: jobId }))
     .mockResolvedValue(Response.json(null));
-  const pr = (sha: string) =>
-    Response.json({
-      state: "open",
-      head: {
-        ref: `agent/design-${designId}`,
-        sha,
-        repo: { full_name: "owner/repo" },
-      },
-    });
   const github = vi
     .fn()
-    .mockResolvedValueOnce(pr(head))
-    .mockResolvedValueOnce(pr("b".repeat(40)));
+    .mockResolvedValueOnce(Response.json({
+      ref: `refs/heads/agent/design-${designId}`,
+      object: { sha: tip },
+    }))
+    .mockResolvedValueOnce(Response.json({ workflow_run_id: 456 }));
   vi.stubGlobal("fetch", github);
   vi.mocked(serverSupabaseServiceRole).mockReturnValue(
     createClient("http://localhost:54321", "test-key", {
@@ -135,10 +95,20 @@ test("a PR that advances during reservation fails the revision without dispatchi
     }),
   );
 
-  await expect(
-    request({ head, feedback: "Adjust the blue" }),
-  ).rejects.toMatchObject({ statusCode: 409 });
-  expect(github).toHaveBeenCalledTimes(2);
-  expect(database).toHaveBeenCalledTimes(3);
-  expect(String(database.mock.calls[2]![0])).toMatch(/record_technical_design_job_dispatch/);
+  await expect(request({ feedback: "Adjust the blue" })).resolves.toEqual({
+    state: "received",
+  });
+  expect(String(github.mock.calls[0]![0])).toBe(
+    `https://api.github.com/repos/owner/repo/git/ref/heads/agent/design-${designId}`,
+  );
+  expect(JSON.parse(database.mock.calls[0]![1].body)).toEqual({
+    p_design_id: designId,
+    p_repository_sha: tip,
+    p_feedback: "Adjust the blue",
+  });
+  expect(JSON.parse(github.mock.calls[1]![1].body).inputs).toMatchObject({
+    job_id: jobId,
+    design_id: designId,
+  });
+  expect(String(database.mock.calls[1]![0])).toMatch(/record_technical_design_job_dispatch/);
 });

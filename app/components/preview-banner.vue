@@ -3,7 +3,7 @@ function approveDesign() {
   console.log("Preview Mode: approve design");
 }
 
-const head = useRuntimeConfig().public.designPreviewHead;
+const isDesignPreview = useRuntimeConfig().public.isDesignPreview;
 const dialog = ref<HTMLDialogElement | null>(null);
 const feedback = ref("");
 const sending = ref(false);
@@ -24,9 +24,6 @@ function updateStatus(state: string) {
   } else if (state === "manual_review") {
     message.value = "Feedback received. Developer review is needed.";
     stopPolling();
-  } else if (state === "stale" && poll) {
-    message.value = "Open the latest preview from the pull request.";
-    stopPolling();
   }
 }
 
@@ -34,7 +31,7 @@ async function checkStatus() {
   try {
     const { state } = await $fetch("/api/agent/preview-feedback", {
       method: "POST",
-      body: { head },
+      body: {},
     });
     updateStatus(state);
   } catch {
@@ -57,7 +54,7 @@ async function sendFeedback() {
   try {
     const { state } = await $fetch("/api/agent/preview-feedback", {
       method: "POST",
-      body: { head, feedback: text },
+      body: { feedback: text },
     });
     updateStatus(state);
     feedback.value = "";
@@ -78,7 +75,7 @@ async function sendFeedback() {
 }
 
 onMounted(() => {
-  if (head) void checkStatus();
+  if (isDesignPreview) void checkStatus();
 });
 onUnmounted(stopPolling);
 </script>
@@ -88,13 +85,13 @@ onUnmounted(stopPolling);
     <strong>Preview Mode</strong>
     <div class="preview-actions">
       <button type="button" @click="approveDesign">approve design</button>
-      <button v-if="head && !message" type="button" @click="openFeedback">
+      <button v-if="isDesignPreview && !message" type="button" @click="openFeedback">
         This doesn’t look right
       </button>
     </div>
     <p v-if="message" role="status" class="feedback-status">{{ message }}</p>
     <dialog
-      v-if="head"
+      v-if="isDesignPreview"
       ref="dialog"
       class="feedback-dialog"
       aria-labelledby="feedback-title"
