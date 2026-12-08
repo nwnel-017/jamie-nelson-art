@@ -41,8 +41,6 @@ export type Database = {
           github_run_attempt: number | null
           published_pr_number: number | null
           published_head_sha: string | null
-          result_email: Json | null
-          email_sent_at: string | null
           error: string | null
           created_at: string
           updated_at: string
@@ -62,8 +60,6 @@ export type Database = {
           github_run_attempt?: number | null
           published_pr_number?: number | null
           published_head_sha?: string | null
-          result_email?: Json | null
-          email_sent_at?: string | null
           error?: string | null
           created_at?: string
           updated_at?: string
@@ -83,8 +79,6 @@ export type Database = {
           github_run_attempt?: number | null
           published_pr_number?: number | null
           published_head_sha?: string | null
-          result_email?: Json | null
-          email_sent_at?: string | null
           error?: string | null
           created_at?: string
           updated_at?: string
@@ -441,7 +435,6 @@ export type Database = {
       reserve_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_stage: string; p_allowance: number; p_input_bound: number; p_max_output_tokens: number; p_require_full_output?: boolean; p_worker_scope?: string }; Returns: Json }
       settle_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_input_tokens: number; p_cached_tokens: number; p_output_tokens: number }; Returns: Json }
       stop_budget: { Args: { p_id: string; p_owner: string; p_reason: string }; Returns: Json }
-      reconcile_technical_design_run: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: undefined }
       reserve_technical_design_job: { Args: { p_request_id: string; p_user_id: string; p_repository_sha: string; p_prompt_version: string; p_model: string; p_implementation_runner?: string }; Returns: Json }
       record_technical_design_job_dispatch: { Args: { p_job_id: string; p_run_id: string | null; p_failed: boolean }; Returns: undefined }
       claim_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: Json }

@@ -192,21 +192,3 @@ export async function failTechnicalDesignJob(
     );
   return { success: true };
 }
-
-export async function reconcileTechnicalDesignRun(
-  supabase: Client,
-  jobId: string,
-  runId: string,
-  runAttempt: number,
-): Promise<void> {
-  const { error } = await supabase.rpc("reconcile_technical_design_run", {
-    p_job_id: jobId,
-    p_run_id: runId,
-    p_run_attempt: runAttempt,
-  });
-  if (error)
-    throw new HandoffError(
-      500,
-      "Could not reconcile the design implementation workflow.",
-    );
-}
