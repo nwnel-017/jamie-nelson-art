@@ -24,6 +24,9 @@ function updateStatus(state: string) {
   } else if (state === "manual_review") {
     message.value = "Feedback received. Developer review is needed.";
     stopPolling();
+  } else if (state === "available" && poll) {
+    message.value = "Your changes are ready. Open the latest preview from your email.";
+    stopPolling();
   }
 }
 
