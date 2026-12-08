@@ -62,7 +62,7 @@ test("direct implementation keeps publishing and backend credentials outside the
   });
   assert.equal(
     jobs.implement.steps.find((s) => s.name === "Implement approved design").run,
-    'bash control/scripts/invoke-model.sh "$DESIGN_MODEL"',
+    'node control/scripts/invoke-model.mjs "$DESIGN_MODEL"',
   );
   assert.deepEqual(jobs.publish.needs, ["claim", "implement"]);
   for (const job of [jobs.implement, jobs.publish]) {

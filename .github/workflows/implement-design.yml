@@ -111,7 +111,7 @@ jobs:
       - name: Implement approved design
         env:
           DESIGN_MODEL: ${{ needs.claim.outputs.model }}
-        run: bash control/scripts/invoke-model.sh "$DESIGN_MODEL"
+        run: node control/scripts/invoke-model.mjs "$DESIGN_MODEL"
       - name: Export generated patch
         if: always()
         working-directory: source

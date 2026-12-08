@@ -166,8 +166,7 @@ export async function authorizeBudget(env = process.env, request = fetch) {
   const context = workerContext(env);
   const { token } = await backendPost(context, "budget", { action: "authorize" }, env, request);
   if (typeof token !== "string" || !/^[A-Za-z0-9_.-]+$/.test(token)) throw new Error("Invalid spending authorization.");
-  // invoke-model.sh reads the token from stdout and masks it.
-  process.stdout.write(token);
+  return token;
 }
 
 export async function completeBudget(env = process.env, request = fetch) {
@@ -206,7 +205,6 @@ if (
     claim: claimJob,
     prepare: prepareContext,
     result: reportResult,
-    authorize: authorizeBudget,
     complete: completeBudget,
     "verification-authorize": () => verificationAction("authorize"),
     "verification-complete": () => verificationAction("complete"),
