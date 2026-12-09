@@ -18,7 +18,7 @@ export function analysisModel(
   db: ReturnType<typeof localDb>,
   id: string,
   stage: "analysis" | "clarification",
-  call: () => Promise<{ usage: typeof usage; text?: string }>,
+  call: () => Promise<{ usage: Pick<typeof usage, "output_tokens" | "cached_tokens">; text?: string }>,
 ) {
   return createAiModel(analysisConfig, db, id, owner, stage, async (url) => {
     if (String(url).endsWith("/count_tokens")) return Response.json({ input_tokens: usage.input_tokens });

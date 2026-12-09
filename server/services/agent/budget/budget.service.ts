@@ -69,17 +69,6 @@ export function positiveTokenCount(value: unknown) {
   return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 0;
 }
 
-export function readStreamEvents(bytes: Buffer) {
-  return bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
-    const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
-    if (!data || data === "[DONE]") return [];
-    const event = JSON.parse(data);
-    const name = block.split(/\r?\n/).find((line) => line.startsWith("event:"))?.slice(6).trim();
-    if (name && name !== event.type) throw new Error("Inconsistent stream event");
-    return [event];
-  });
-}
-
 export async function budgetCall<Result>(
   client: SupabaseClient<Database>,
   id: string,

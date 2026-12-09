@@ -3,7 +3,7 @@ import { anthropicHeaders, countInputTokens, sendClaudeMessage } from "@server/u
 import { getClaudeModel } from "@server/utils/agent/models/claude-model";
 import type { Database } from "#types/supabase/database";
 import {
-  budgetStop, budgetCall, positiveTokenCount, readStreamEvents, stopBudget,
+  budgetStop, budgetCall, positiveTokenCount, stopBudget,
 } from "./budget.service";
 
 const fields = new Set([
@@ -19,6 +19,17 @@ interface MessagesConfig {
   model: string;
   apiKey: string;
   outputCap: string | number;
+}
+
+function readStreamEvents(bytes: Buffer) {
+  return bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
+    const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+    if (!data || data === "[DONE]") return [];
+    const event = JSON.parse(data);
+    const name = block.split(/\r?\n/).find((line) => line.startsWith("event:"))?.slice(6).trim();
+    if (name && name !== event.type) throw new Error("Inconsistent stream event");
+    return [event];
+  });
 }
 
 function messagesUsage(bytes: Buffer, model: string) {

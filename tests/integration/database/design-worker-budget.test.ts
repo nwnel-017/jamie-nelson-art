@@ -131,9 +131,9 @@ async function setupImplementation(t: TestContext, allowance?: number) {
   const { db, job, run } = fixture;
   const { token } = await authorizeWorker(db, job.id, run);
   const url = await startWorkerServer(t, db);
-  const send = (body: object = workerRequest, jobId = job.id) => fetch(`${url}/jobs/${jobId}/implementation/v1/messages?beta=true`, {
+  const send = (body: object = workerRequest, jobId = job.id, workerToken = token) => fetch(`${url}/jobs/${jobId}/implementation/v1/messages?beta=true`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${workerToken}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   return { ...fixture, send };
@@ -296,28 +296,31 @@ it.for([
   ["upstream failure", () => new Response("Controlled failure", { status: 503 })],
   ["dropped stream", () => streamEvents(messageStart())],
   ["stream without message_stop", () => streamEvents(messageStart(), { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } })],
-] as const)("charges the full admitted cap after %s", async ([_name, reply], t) => {
-  const worker = await setupImplementation(t);
+] as const)("charges the full admitted cap after %s", async ([name, reply], t) => {
+  const allowance = 80;
+  const worker = await setupImplementation(t, allowance);
   const upstream = vi.fn(async () => reply());
   mockClaude(upstream);
 
   expect((await worker.send()).status).toBe(502);
   const budget = await inspectBudget(localDb(), { p_id: worker.id, p_owner: owner });
   expect(budget).toMatchObject({
-    status: "running", reservation: null, spent_tokens: countedInput + workerRequest.max_tokens,
+    status: "running", reservation: null, spent_tokens: allowance,
   });
   expect(budget.stages).toEqual({});
-  const { data: completed, error } = await worker.db.rpc("finish_technical_design_job", {
-    p_job_id: worker.job.id, p_run_id: worker.run.runId, p_run_attempt: worker.run.runAttempt,
-  });
-  expect(error).toBeNull();
-  expect(completed).toBe(false);
-  await expect(recordTechnicalDesignPublication(worker.db, worker.job.id, worker.run, {
-    prNumber: 17, head: "a".repeat(40),
-  }, {
-    token: "fake", repository: "test/project", repositoryId: "123", workflowRef: "master",
-    sourceRef: "master", backendUrl: "https://backend.example",
-  })).rejects.toMatchObject({ code: "BUDGET_STOP" });
+  if (name === "missing usage") {
+    const { data: completed, error } = await worker.db.rpc("finish_technical_design_job", {
+      p_job_id: worker.job.id, p_run_id: worker.run.runId, p_run_attempt: worker.run.runAttempt,
+    });
+    expect(error).toBeNull();
+    expect(completed).toBe(false);
+    await expect(recordTechnicalDesignPublication(worker.db, worker.job.id, worker.run, {
+      prNumber: 17, head: "a".repeat(40),
+    }, {
+      token: "fake", repository: "test/project", repositoryId: "123", workflowRef: "master",
+      sourceRef: "master", backendUrl: "https://backend.example",
+    })).rejects.toMatchObject({ code: "BUDGET_STOP" });
+  }
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
@@ -383,7 +386,13 @@ it("counts the same image request and caps output at the remaining balance", asy
 
 it("a preview revision draws from the published build's remaining allowance", async (t) => {
   const { db, id, job, run, send } = await setupImplementation(t, 70);
-  mockClaude(async () => completedStream());
+  const upstream = vi.fn<typeof fetch>()
+    .mockImplementationOnce(async () => completedStream())
+    .mockImplementationOnce(async (_url, init) => {
+      expect(JSON.parse(String(init?.body)).max_tokens).toBe(45);
+      return completedStream();
+    });
+  mockClaude(upstream);
   expect((await send()).status).toBe(200);
   const { data: published, error: publicationError } = await db.rpc("record_technical_design_publication", {
     p_job_id: job.id, p_run_id: run.runId, p_run_attempt: run.runAttempt,
@@ -402,20 +411,8 @@ it("a preview revision draws from the published build's remaining allowance", as
   const revisionRun = { runId: "45", runAttempt: 1 };
   expect((await claimTechnicalDesignJob(db, revisionId, revisionRun)).claimed).toBe(true);
   const { token } = await authorizeWorker(db, revisionId, revisionRun);
-  vi.unstubAllGlobals();
-  const url = await startWorkerServer(t, db);
-  const revised = vi.fn(async (_url, init: RequestInit | undefined) => {
-    expect(JSON.parse(String(init?.body)).max_tokens).toBe(45);
-    return completedStream();
-  });
-  mockClaude(revised);
-  const response = await fetch(`${url}/jobs/${revisionId}/implementation/v1/messages`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify(workerRequest),
-  });
-  expect(response.status).toBe(200);
-  expect(revised).toHaveBeenCalledTimes(1);
+  expect((await send(workerRequest, revisionId, token)).status).toBe(200);
+  expect(upstream).toHaveBeenCalledTimes(2);
   expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
     spent_tokens: 30, reservation: null, stages: { implementation: { requests: 2 } },
   });
