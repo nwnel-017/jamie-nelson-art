@@ -112,3 +112,25 @@ test("feedback is built from the design branch tip and dispatched with the new j
   });
   expect(String(database.mock.calls[1]![0])).toMatch(/record_technical_design_job_dispatch/);
 });
+
+test("feedback past the revision limit goes to developer review without a workflow", async () => {
+  preview();
+  const database = vi.fn().mockResolvedValue(Response.json({ state: "manual_review" }));
+  const github = vi.fn().mockResolvedValueOnce(Response.json({
+    ref: `refs/heads/agent/design-${designId}`,
+    object: { sha: "b".repeat(40) },
+  }));
+  vi.stubGlobal("fetch", github);
+  vi.mocked(serverSupabaseServiceRole).mockReturnValue(
+    createClient("http://localhost:54321", "test-key", {
+      global: { fetch: database },
+    }),
+  );
+
+  await expect(request({ feedback: "Another change" })).resolves.toEqual({
+    state: "manual_review",
+  });
+  // Only the branch tip lookup reaches GitHub; no workflow is dispatched.
+  expect(github).toHaveBeenCalledTimes(1);
+  expect(database).toHaveBeenCalledTimes(1);
+});
