@@ -28,7 +28,7 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   first_build public.technical_design_jobs;
   latest public.technical_design_jobs;
-  revision_limit constant integer := 1;
+  revision_limit constant integer := 2;
   manual_reason text;
   job_id uuid;
 begin
