@@ -1,21 +1,23 @@
 import { expect, it, vi } from "vitest";
-import { budgetResponse, createBudgetModel } from "../../server/services/design-budget.service";
+import { createAiModel } from "../../server/utils/agent/models/model-factory";
 
-it("unavailable budget storage prevents contacting the provider", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "5");
-  const request = vi.fn();
-  const model = createBudgetModel(
+it.each(["unavailable", "smaller reservation"])("%s budget prevents contacting the provider", async (mode) => {
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
+  const call = vi.fn();
+  const model = createAiModel(
     {
-      aiProvider: "responses",
+      aiProvider: "chat-completions", aiInputTokenBound: 1047576, aiMaxOutputTokens: 8192,
       aiModel: "gpt-4.1-2025-04-14",
       aiApiKey: "fake",
-      aiBaseUrl: "https://api.openai.com/v1",
+      providerBaseUrl: "https://api.openai.com/v1",
     },
-    { rpc: async () => ({ error: new Error("unavailable") }) } as never,
+    { rpc: async () => mode === "unavailable"
+      ? { error: new Error("unavailable") }
+      : { data: { state: "reserved", max_output_tokens: 606 }, error: null } } as never,
     "update",
     "owner",
     "analysis",
-    request,
+    call,
   );
   await expect(
     model.generate({
@@ -24,29 +26,6 @@ it("unavailable budget storage prevents contacting the provider", async () => {
       changeOptions: [],
     }),
   ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-  expect(request).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
   vi.unstubAllEnvs();
-});
-
-
-it("admits local namespaced tools and rejects hosted or nested tools before sending", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_USD", "8");
-  try {
-    const leaf = { type: "function", name: "browser_navigate", parameters: {} };
-    const namespace = { type: "namespace", name: "browser", tools: [leaf] };
-    for (const [tool, allowed] of [
-      [namespace, true],
-      [{ ...namespace, tools: [{ type: "custom", name: "local" }] }, true],
-      [{ ...namespace, tools: [{ type: "web_search" }] }, false],
-      [{ ...namespace, tools: [{ type: "mcp", server_url: "https://example.test" }] }, false],
-      [{ ...namespace, tools: [namespace] }, false],
-      [null, false],
-    ] as const) {
-      const rpc = vi.fn(async (_name, args) => ({ data: args.p_action === "reserve" ? { state: "reserved", max_output_tokens: 8192 } : { state: "running" }, error: null }));
-      const request = vi.fn(async () => { throw new Error("controlled transport failure"); });
-      await expect(budgetResponse({ aiProvider: "responses", aiModel: "gpt-5.4", aiApiKey: "fake", aiBaseUrl: "https://api.openai.com/v1" }, { rpc } as never, "update", "owner", "implementation", { model: "gpt-5.4", input: [], tools: [tool] }, request)).rejects.toMatchObject({ code: "BUDGET_STOP" });
-      expect(request).toHaveBeenCalledTimes(allowed ? 1 : 0);
-      expect(rpc.mock.calls.map(([, args]) => args.p_action)).toEqual(allowed ? ["reserve", "uncertain"] : ["stop"]);
-    }
-  } finally { vi.unstubAllEnvs(); }
 });

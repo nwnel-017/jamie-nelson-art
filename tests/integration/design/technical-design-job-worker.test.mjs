@@ -48,28 +48,22 @@ function transport(result) {
     },
   };
 }
-test("direct implementation keeps publishing and backend credentials outside the model job", () => {
+test("the model job has no write token and publishing, reporting and email run in other jobs", () => {
   const jobs = parse(
     readFileSync(".github/workflows/implement-design.yml", "utf8"),
   ).jobs;
-  assert.equal(jobs.plan, undefined);
+  assert.deepEqual(Object.keys(jobs), ["implement", "publish", "failure"]);
   assert.deepEqual(jobs.implement.permissions, { contents: "read", "id-token": "write" });
-  assert.deepEqual(jobs.report.permissions, {
-    contents: "read",
-    "id-token": "write",
-  });
-  assert.match(
-    jobs.implement.steps.find((s) => s.uses?.startsWith("openai/")).with[
-      "codex-args"
-    ],
-    /--image/,
-  );
-  assert.deepEqual(jobs.publish.needs, ["claim", "implement"]);
-  assert.match(
-    jobs.publish.steps.find((s) => s.name === "Open pull request").run,
-    /context_run_id/,
-  );
-  assert.deepEqual(jobs.report.needs, ["claim", "implement", "publish"]);
+  const run = jobs.implement.steps.map((step) => step.run ?? "").join("\n");
+  assert.match(run, /worker\.mjs claim/);
+  assert.match(run, /invoke-model\.mjs "\$DESIGN_MODEL"/);
+  assert.doesNotMatch(run, /publish-design|send-design-ready-email|worker\.mjs result/);
+  assert.equal(jobs.publish.needs, "implement");
+  assert.deepEqual(jobs.failure.needs, ["implement", "publish"]);
+  assert.match(jobs.failure.if, /failure\(\)/);
+  const failureRuns = jobs.failure.steps.map((step) => step.run ?? "").join("\n");
+  assert.match(failureRuns, /worker\.mjs result/);
+  assert.match(failureRuns, /send-design-ready-email\.mjs/);
 });
 test("claim authenticates with dedicated audience and saves exactly the approved snapshot", async (t) => {
   const env = await environment(t);
@@ -115,17 +109,6 @@ test("result reports implementation handoff without generated technical output",
   }
 });
 
-test("Implementation routes pinned Codex through scoped budget authorization and always preserves its patch", () => {
-  const jobs = parse(readFileSync(".github/workflows/implement-design.yml", "utf8")).jobs;
-  const agent = jobs.implement.steps.find(s => s.uses?.startsWith("openai/"));
-  assert.equal(agent.with["codex-version"], "0.169.0");
-  assert.equal(agent.with["openai-api-key"], "${{ steps.budget.outputs.token }}");
-  assert.match(agent.with["responses-api-endpoint"], /technical-jobs.*responses/);
-  assert.equal(jobs.implement.steps.find(s => s.name === "Export generated patch").if, "always()");
-  assert.equal(jobs.implement.steps.find(s => s.name === "Transfer patch to isolated publisher").if, "always()");
-  assert.ok(jobs.publish.steps.find(s => s.run?.includes("technical-design-job-worker.mjs review-dispatch")));
-});
-
 test("the implementation model receives no production database credentials or worker identity", () => {
   const workflow = parse(
     readFileSync(".github/workflows/implement-design.yml", "utf8"),
@@ -147,12 +130,18 @@ test("the implementation model receives no production database credentials or wo
     [],
     "Provider credentials stay outside the model job",
   );
-  const agent = job.steps.find((step) => step.uses?.startsWith("openai/"));
-  assert.equal(agent.with.sandbox, "workspace-write");
-  assert.equal(agent.with["safety-strategy"], "drop-sudo");
   for (const checkout of job.steps.filter((step) =>
     step.uses?.startsWith("actions/checkout"),
   )) {
     assert.equal(checkout.with["persist-credentials"], false);
   }
+});
+
+test("a revision claim requires feedback", async (t) => {
+  const env = await environment(t);
+  const revision = { ...input, job: { ...input.job, revision: 1, feedback: "Adjust the blue" } };
+  await claimJob(env, transport(revision).request);
+  assert.match(await readFile(env.GITHUB_OUTPUT, "utf8"), /^claimed=true$/m);
+  for (const feedback of [undefined, null, " "])
+    assert.throws(() => validateClaim({ ...revision, job: { ...revision.job, feedback } }, id));
 });

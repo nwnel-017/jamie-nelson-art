@@ -54,19 +54,21 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
-    maxAnalyzeAttempts: 4,
     planningGithubToken: "",
     planningRepository: "nwnel-017/jamie-nelson-art",
     planningRepositoryId: "",
     planningWorkflowRef: "master",
     planningSourceRef: "master",
     planningBackendUrl: "",
-    planningCodexModel: "",
-    planningGithubWebhookSecret: "",
-    aiProvider: "test",
+    implementationModel: "",
+    anthropicApiKey: "",
+    planningInputTokenBound: "",
+    aiProvider: "",
     aiApiKey: "",
     aiModel: "",
-    aiBaseUrl: "https://api.openai.com/v1",
+    providerBaseUrl: "",
+    aiInputTokenBound: "",
+    aiMaxOutputTokens: "",
     canvaAppId: "AAHOGIFETu8",
     canvaAllowedUserIds: "",
     canvaAllowUnlistedLocalUsers: false,
@@ -78,6 +80,8 @@ export default defineNuxtConfig({
 
     public: {
       isVercelPreview: process.env.IS_VERCEL_PREVIEW === "true",
+      isDesignPreview: process.env.VERCEL_ENV === "preview" &&
+        !!process.env.VERCEL_GIT_COMMIT_REF?.startsWith("agent/design-"),
       supabaseUrl: process.env.SUPABASE_URL,
       admin: process.env.ADMIN_EMAIL,
       stripeDomesticShippingId: process.env.STRIPE_SHIPPING_ID_DOMESTIC,

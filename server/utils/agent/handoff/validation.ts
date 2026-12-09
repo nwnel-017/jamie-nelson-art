@@ -1,11 +1,8 @@
-// TO DO --> agent/ has too many files. Lets group these by subfolders
 import { z } from "zod";
-import { HandoffError } from "../errors";
+import { HandoffError } from "../http/errors";
+import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./image-limits";
 
 export const MAX_BODY_BYTES = 64 * 1024;
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_IMAGE_PIXELS = 25_000_000;
-export const MAX_IMAGE_DIMENSION = 10_000;
 
 const changeOption = z.enum(["existing_pages", "new_pages", "website_theme"]);
 export type ChangeOption = z.infer<typeof changeOption>;

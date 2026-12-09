@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests",
-  testMatch: ["e2e/browsing.spec.ts", "integration/browser/**/*.spec.ts"],
+  testMatch: "e2e/browsing.spec.ts",
   use: { baseURL: "http://127.0.0.1:3010", trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
@@ -20,6 +20,10 @@ export default defineConfig({
         PORT: "3010",
         SUPABASE_DOMAIN: "127.0.0.1",
         STRIPE_SECRET_KEY: "sk_test_fake",
+        IS_VERCEL_PREVIEW: "true",
+        NITRO_PRESET: "node-server",
+        VERCEL_ENV: "preview",
+        VERCEL_GIT_COMMIT_REF: "agent/design-12345678-1234-4234-8234-123456789abc",
       },
     },
   ],

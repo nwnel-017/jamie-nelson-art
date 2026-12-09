@@ -5,7 +5,7 @@ import { beforeAll, test } from "vitest";
 import {
   deleteDesignImage,
   uploadDesignImage,
-} from "../../../server/services/website-designs-storage.service";
+} from "../../../server/services/agent/website-designs-storage.service";
 import type { Database } from "../../../types/supabase/database";
 
 let png: Buffer;

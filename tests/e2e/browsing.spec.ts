@@ -40,3 +40,48 @@ test("visitor can browse a collection and its artwork", async ({ page }) => {
     .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBeGreaterThan(0);
 });
+
+test("the artist can dismiss feedback and retry without losing their text", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/api/agent/preview-feedback", async (route) => {
+    requests.push(route.request().postDataJSON().feedback);
+    return requests.length === 1
+      ? route.fulfill({ status: 503, json: { statusMessage: "Could not send feedback. Please retry." } })
+      : route.fulfill({ json: { state: "received" } });
+  });
+  await page.goto("/artworks/gallery");
+  const open = page.getByRole("button", { name: "This doesn’t look right" });
+  const dialog = page.getByRole("dialog");
+  const feedback = dialog.getByRole("textbox");
+  const send = dialog.getByRole("button", { name: "Send feedback" });
+
+  await open.click();
+  await feedback.fill("   ");
+  await expect(send).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(requests).toEqual([]);
+
+  await open.click();
+  await feedback.fill("Make the blue lighter.");
+  await send.click();
+  await expect(dialog.getByRole("alert")).toContainText("Please retry.");
+  await expect(feedback).toHaveValue("Make the blue lighter.");
+  await send.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Feedback received.")).toBeVisible();
+  expect(requests).toEqual(["Make the blue lighter.", "Make the blue lighter."]);
+});
+
+test("the artist can keep browsing a preview after feedback goes to developer review", async ({ page }) => {
+  await page.route("**/api/agent/preview-feedback", (route) =>
+    route.fulfill({ json: { state: "manual_review" } }));
+  await page.goto("/artworks/gallery");
+  await page.getByRole("button", { name: "This doesn’t look right" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Move the gallery to a new page.");
+  await dialog.getByRole("button", { name: "Send feedback" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Feedback received. Developer review is needed.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible();
+});
