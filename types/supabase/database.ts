@@ -440,7 +440,7 @@ export type Database = {
       reserve_technical_design_job: { Args: { p_request_id: string; p_user_id: string; p_repository_sha: string; p_prompt_version: string; p_model: string }; Returns: Json }
       record_technical_design_job_dispatch: { Args: { p_job_id: string; p_run_id: string | null; p_failed: boolean }; Returns: undefined }
       claim_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: Json }
-      submit_preview_feedback: { Args: { p_design_id: string; p_repository_sha: string; p_feedback: string | null }; Returns: Json }
+      submit_preview_feedback: { Args: { p_design_id: string; p_repository_sha: string; p_feedback: string }; Returns: Json }
       record_technical_design_publication: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_pr_number: number; p_head_sha: string }; Returns: boolean }
       finish_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: boolean }
       fail_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number; p_error: string }; Returns: boolean }

@@ -4,7 +4,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
+  dispatchPlanningWorkflow,
   requirePlanningPullRequest,
+  type PlanningConfig,
   type PlanningConnection,
 } from "@server/utils/agent/github/workflow";
 
@@ -106,11 +108,27 @@ export function markTechnicalJobDispatched(
   return recordDispatch(supabase, jobId, false, runId);
 }
 
-export function markTechnicalJobDispatchFailed(
-  supabase: Client,
-  jobId: string,
-) {
+function markTechnicalJobDispatchFailed(supabase: Client, jobId: string) {
   return recordDispatch(supabase, jobId, true, null);
+}
+
+export async function dispatchTechnicalJob(
+  supabase: Client,
+  config: PlanningConfig,
+  jobId: string,
+  designId: string,
+) {
+  let runId: string;
+  try {
+    ({ runId } = await dispatchPlanningWorkflow(config, jobId, designId));
+  } catch (error) {
+    // A network error may mean GitHub accepted the workflow. Keep dispatching
+    // and let its worker claim the same job; never automatically dispatch again.
+    if (error instanceof HandoffError && error.code === "DISPATCH_FAILED")
+      await markTechnicalJobDispatchFailed(supabase, jobId);
+    throw error;
+  }
+  await markTechnicalJobDispatched(supabase, jobId, runId);
 }
 
 export async function claimTechnicalDesignJob(

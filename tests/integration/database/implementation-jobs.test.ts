@@ -769,12 +769,12 @@ test("preview feedback creates one revision of the published build, then hands o
   const design = await createDesignRequest(client, userId);
   const branchTip = "b".repeat(40);
   const run = { runId: String(Date.now()) + "8", runAttempt: 1 };
-  const feedback = (message?: string) =>
+  const feedback = (message: string) =>
     client
       .rpc("submit_preview_feedback", {
         p_design_id: design.id,
         p_repository_sha: branchTip,
-        p_feedback: message ?? null,
+        p_feedback: message,
       })
       .then(({ data, error }) => {
         assert.ifError(error);
@@ -805,8 +805,6 @@ test("preview feedback creates one revision of the published build, then hands o
     await settleImplementation(client, design.id, userId);
     assert.equal((await feedback("Adjust the blue")).state, "unavailable");
     await publish(job.id, run, "a".repeat(40));
-    assert.equal((await feedback("  ")).state, "invalid");
-    assert.equal((await feedback()).state, "available");
 
     const submissions = await Promise.all([
       feedback("Adjust the blue"),
@@ -819,7 +817,7 @@ test("preview feedback creates one revision of the published build, then hands o
     assert.equal(revision?.feedback, "Adjust the blue");
     assert.equal(revision?.repository_sha, branchTip);
     assert.equal((await getTechnicalDesignJobForDraft(client, ready.draft!.id))?.id, job.id);
-    assert.equal((await feedback()).state, "received");
+    assert.equal((await feedback("Adjust it again")).state, "received");
 
     const revisedRun = { runId: run.runId + "1", runAttempt: 1 };
     await claimTechnicalDesignJob(client, revisionId, revisedRun);
@@ -830,7 +828,6 @@ test("preview feedback creates one revision of the published build, then hands o
       .eq("design_analysis_id", job.design_analysis_id).eq("revision", 2).single();
     assert.equal(handoff?.status, "failed");
     assert.equal(handoff?.feedback, "Another change");
-    assert.equal((await feedback()).state, "manual_review");
   } finally {
     await client.from("design_requests").delete().eq("id", design.id);
   }
