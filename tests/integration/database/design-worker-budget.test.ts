@@ -10,7 +10,7 @@ import {
   authorizeWorker, workerBudget,
 } from "../../../server/services/agent/budget/worker-budget.service";
 import {
-  claimTechnicalDesignJob, finishTechnicalDesignJob, reserveTechnicalDesignJob,
+  claimTechnicalDesignJob, finishTechnicalDesignJob, recordTechnicalDesignPublication, reserveTechnicalDesignJob,
 } from "../../../server/services/agent/implementation/technical-design-jobs.service";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -118,10 +118,10 @@ function messageStart(startUsage: object = { input_tokens: 10, output_tokens: 1 
   return { type: "message_start", message: { type: "message", id: "msg_test", model, usage: startUsage } };
 }
 
-function completedStream(startUsage?: object, finalUsage: object = { output_tokens: 5 }) {
+function completedStream(startUsage?: object, finalUsage: object = { output_tokens: 5 }, stopReason = "end_turn") {
   return streamEvents(
     messageStart(startUsage),
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: finalUsage },
+    { type: "message_delta", delta: { stop_reason: stopReason }, usage: finalUsage },
     { type: "message_stop" },
   );
 }
@@ -195,7 +195,7 @@ it("uses Anthropic’s counted input for settlement", async (t) => {
   });
 });
 
-it("stops the worker when its next call cannot reserve the input bound", async (t) => {
+it("stops the worker when its next call cannot cover the counted input and minimum output", async (t) => {
   const worker = await setupImplementation(t, countedInput + workerTokens + 15);
   const upstream = vi.fn(async () => completedStream());
   mockClaude(upstream);
@@ -208,6 +208,57 @@ it("stops the worker when its next call cannot reserve the input bound", async (
     reservation: null, stop_reason: "insufficient_tokens", spent_tokens: workerTokens,
   });
   expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a manual thinking call when its output floor would exceed the balance", async (t) => {
+  const { send, db, id } = await setupImplementation(t, 1034);
+  const upstream = vi.fn(async () => completedStream());
+  mockClaude(upstream);
+
+  expect((await send({
+    ...workerRequest, max_tokens: 2048, thinking: { type: "enabled", budget_tokens: 1024 },
+  })).status).toBe(422);
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    reservation: null, stop_reason: "insufficient_tokens", spent_tokens: 0,
+  });
+});
+
+it("a worker count error spends nothing and a tool follow-up can settle at max_tokens", async (t) => {
+  const { send, db, id } = await setupImplementation(t, 70);
+  const upstream = vi.fn<typeof fetch>()
+    .mockImplementationOnce(async () => completedStream(undefined, { output_tokens: 5 }, "tool_use"))
+    .mockImplementationOnce(async (_url, init) => {
+      expect(JSON.parse(String(init?.body)).max_tokens).toBe(45);
+      return completedStream(undefined, { output_tokens: 45 }, "max_tokens");
+    });
+  const claude = claudeFetch(upstream);
+  let countFails = true;
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+    countFails && String(url).endsWith("/count_tokens")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : claude(url, init),
+  );
+
+  expect((await send()).status).toBe(502);
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    reservation: null, status: "running", spent_tokens: 0,
+  });
+  countFails = false;
+  expect((await send()).status).toBe(200);
+  const followUp = await send({
+    ...workerRequest,
+    messages: [...workerRequest.messages,
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "read", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "gallery contents" }] },
+    ],
+  });
+  expect(followUp.status).toBe(200);
+  expect(await followUp.text()).toContain('"stop_reason":"max_tokens"');
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    reservation: null, spent_tokens: 70, stages: { implementation: { requests: 2 } },
+  });
 });
 
 it("rejects overlapping worker calls and settles the first call", async (t) => {
@@ -261,6 +312,12 @@ it.for([
   });
   expect(error).toBeNull();
   expect(completed).toBe(false);
+  await expect(recordTechnicalDesignPublication(worker.db, worker.job.id, worker.run, {
+    prNumber: 17, head: "a".repeat(40),
+  }, {
+    token: "fake", repository: "test/project", repositoryId: "123", workflowRef: "master",
+    sourceRef: "master", backendUrl: "https://backend.example",
+  })).rejects.toMatchObject({ code: "BUDGET_STOP" });
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 

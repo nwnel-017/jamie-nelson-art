@@ -48,22 +48,29 @@ export function analysisMessage(model: string, input: AiModelInput) {
   };
 }
 
-const message = z.object({
-  stop_reason: z.string(),
-  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+const usage = z.object({
   usage: z.object({
     output_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     cache_read_input_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
   }),
 });
 
+const message = z.object({
+  stop_reason: z.enum(["end_turn", "max_tokens"]),
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+});
+
 export async function readAnalysisMessage(response: Response) {
   if (!response.ok) throw new Error("Claude request failed");
-  const result = message.parse(await response.json());
-  const text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("");
+  const body: unknown = await response.json();
+  const { usage: reported } = usage.parse(body);
+  const result = message.safeParse(body);
+  const text = result.success
+    ? result.data.content.filter((block) => block.type === "text").map((block) => block.text).join("")
+    : undefined;
   return {
-    result: ["end_turn", "max_tokens"].includes(result.stop_reason) && text.length <= 64 * 1024 ? text : undefined,
-    outputTokens: result.usage.output_tokens,
-    cachedTokens: result.usage.cache_read_input_tokens ?? 0,
+    result: text && text.length <= 64 * 1024 ? text : undefined,
+    outputTokens: reported.output_tokens,
+    cachedTokens: reported.cache_read_input_tokens ?? 0,
   };
 }

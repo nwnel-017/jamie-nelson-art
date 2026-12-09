@@ -85,9 +85,8 @@ export async function budgetCall<Result>(
   id: string,
   owner: string,
   stage: "analysis" | "clarification" | "implementation",
-  inputTokens: number,
-  requestedOutput: number,
-  send: (output: number, requestId: string) => Promise<{ result: Result; outputTokens: number; cachedTokens?: number }>,
+  { inputTokens, maxOutput, minOutput = 16 }: { inputTokens: number; maxOutput: number; minOutput?: number },
+  send: (output: number) => Promise<{ result: Result; outputTokens: number; cachedTokens?: number }>,
 ): Promise<Result> {
   const requestId = randomUUID();
   const admitted = await reserveBudget(client, {
@@ -97,16 +96,17 @@ export async function budgetCall<Result>(
     p_input_bound: inputTokens,
     p_request_id: requestId,
     p_stage: stage,
-    p_max_output_tokens: requestedOutput,
+    p_max_output_tokens: maxOutput,
+    p_min_output_tokens: minOutput,
   });
   if (admitted.state !== "reserved") throw budgetStop();
   const outputCap = admitted.max_output_tokens;
-  if (typeof outputCap !== "number" || !Number.isSafeInteger(outputCap) || outputCap < 16 || outputCap > requestedOutput)
+  if (typeof outputCap !== "number" || !Number.isSafeInteger(outputCap) || outputCap < minOutput || outputCap > maxOutput)
     throw budgetStop();
 
   let result;
   try {
-    result = await send(outputCap, requestId);
+    result = await send(outputCap);
     if (!Number.isSafeInteger(result.outputTokens) || result.outputTokens < 0 || result.outputTokens > outputCap)
       throw new Error("Invalid Claude output usage");
   } catch {

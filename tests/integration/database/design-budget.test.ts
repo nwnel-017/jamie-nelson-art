@@ -55,7 +55,7 @@ it("rejects overlapping inference before forwarding it", async () => {
   const slowCall = vi.fn(async () => {
     markStarted();
     await untilReleased;
-    return success(modelInput, "");
+    return success();
   });
   const firstCall = analysisModel(db, id, "analysis", slowCall).generate(modelInput);
   try {
@@ -88,6 +88,10 @@ it("keeps a reservation scoped to its design update, owner and inference call", 
     expect(await reserveBudget(db, args)).toMatchObject({ state: "reserved" });
     await expect(reserveBudget(localDb(), { ...args, p_owner: "foreign-owner" })).rejects.toMatchObject({ statusCode: 404 });
     expect(await reserveBudget(localDb(), { ...args, p_id: otherRequestId })).toMatchObject({ state: "reserved" });
+    const resumed = vi.fn(success);
+    await expect(analysisModel(localDb(), id, "analysis", resumed).generate(modelInput))
+      .rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
+    expect(resumed).not.toHaveBeenCalled();
     expect(await settleBudget(localDb(), {
       p_id: id, p_owner: owner, p_request_id: "wrong-request",
       p_input_tokens: 1, p_cached_tokens: 0, p_output_tokens: 1,

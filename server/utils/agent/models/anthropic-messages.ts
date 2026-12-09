@@ -1,3 +1,5 @@
+import { HandoffError } from "../http/errors";
+
 const messagesUrl = "https://api.anthropic.com/v1/messages";
 
 const countingFields = [
@@ -21,14 +23,19 @@ export async function countInputTokens(
 ) {
   const input = Object.fromEntries(countingFields.filter((field) => field in body)
     .map((field) => [field, body[field]]));
-  const response = await request(`${messagesUrl}/count_tokens`, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(45_000),
-    headers, body: JSON.stringify(input),
-  });
-  if (!response.ok) throw new Error("Claude token counting failed");
-  const { input_tokens: tokens } = await response.json();
-  if (!Number.isSafeInteger(tokens) || tokens <= 0) throw new Error("Invalid Claude input count");
-  return tokens as number;
+  try {
+    const response = await request(`${messagesUrl}/count_tokens`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(45_000),
+      headers, body: JSON.stringify(input),
+    });
+    if (!response.ok) throw new Error("Claude token counting failed");
+    const { input_tokens: tokens } = await response.json();
+    if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0)
+      throw new Error("Invalid Claude input count");
+    return tokens;
+  } catch {
+    throw new HandoffError(502, "Could not count Claude input tokens. Please try again.");
+  }
 }
 
 export function sendClaudeMessage(

@@ -3,7 +3,7 @@ import { createAiModel } from "../../server/utils/agent/models/model-factory";
 
 it.each(["unavailable", "invalid reservation"])("%s budget prevents contacting the provider", async (mode) => {
   vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
-  const call = vi.fn();
+  const call = vi.fn().mockResolvedValue(Response.json({ input_tokens: 100 }));
   const model = createAiModel(
     {
       aiProvider: "anthropic", aiMaxOutputTokens: 8192,
@@ -16,7 +16,7 @@ it.each(["unavailable", "invalid reservation"])("%s budget prevents contacting t
     "update",
     "owner",
     "analysis",
-    { call, inputTokens: 100 },
+    call,
   );
   await expect(
     model.generate({
@@ -25,6 +25,7 @@ it.each(["unavailable", "invalid reservation"])("%s budget prevents contacting t
       changeOptions: [],
     }),
   ).rejects.toMatchObject({ code: "BUDGET_STOP" });
-  expect(call).not.toHaveBeenCalled();
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(call.mock.calls[0]?.[0]).toBe("https://api.anthropic.com/v1/messages/count_tokens");
   vi.unstubAllEnvs();
 });

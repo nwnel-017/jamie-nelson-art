@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { anthropicHeaders, countInputTokens, sendClaudeMessage } from "@server/utils/agent/models/anthropic-messages";
-import { HandoffError } from "@server/utils/agent/http/errors";
 import { getClaudeModel } from "@server/utils/agent/models/claude-model";
 import type { Database } from "#types/supabase/database";
 import {
@@ -82,21 +81,19 @@ export async function budgetMessages(
   try {
     model = await getClaudeModel(config.model, config.apiKey, request);
     if (model.id !== config.model || model.max_tokens < 16) {
-      throw new Error("Claude model exceeds worker bounds");
+      throw new Error("Invalid Claude model or output limit");
     }
   } catch {
     await stopBudget(client, { p_id: id, p_owner: owner, p_reason: "invalid_configuration" });
     throw budgetStop();
   }
   const headers = anthropicHeaders(config.apiKey, beta);
-  let inputTokens;
-  try {
-    inputTokens = await countInputTokens(body, headers, request);
-  } catch {
-    throw new HandoffError(502, "Could not count Claude input tokens. Please try again.");
-  }
+  const inputTokens = await countInputTokens(body, headers, request);
+  const thinking = body.thinking as { type?: string; budget_tokens?: unknown } | undefined;
+  const thinkingTokens = thinking?.type === "enabled" ? positiveTokenCount(thinking.budget_tokens) : 0;
+  const minOutput = Math.max(16, thinkingTokens + 1);
   return budgetCall(
-    client, id, owner, "implementation", inputTokens, Math.min(requestedOutput, model.max_tokens),
+    client, id, owner, "implementation", { inputTokens, maxOutput: Math.min(requestedOutput, model.max_tokens), minOutput },
     async (maxTokens) => {
       const upstream = await sendClaudeMessage({ ...body, max_tokens: maxTokens }, headers, UPSTREAM_TIMEOUT_MS, request);
       if (!upstream.ok || !upstream.body) throw new Error("Unknown upstream usage");
