@@ -8,7 +8,7 @@ import { getCanvaVerifiers } from "../../server/utils/agent/canva/canva";
 
 export async function startRequirementsServer(
   output: string,
-  { provider = "chat-completions", allowance = "2000000" } = {},
+  { provider = "anthropic", allowance = "2000000" } = {},
 ) {
   const previousAllowance = process.env.AI_DESIGN_BUDGET_TOKENS;
   process.env.AI_DESIGN_BUDGET_TOKENS = allowance;
@@ -17,10 +17,10 @@ export async function startRequirementsServer(
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (url === "https://api.openai.com/v1/chat/completions" && provider === "chat-completions")
+    if (url === "https://api.anthropic.com/v1/messages/count_tokens" && provider === "anthropic")
+      return Response.json({ input_tokens: 100 });
+    if (url === "https://api.anthropic.com/v1/messages" && provider === "anthropic")
       return fakeCompletion();
-    if (new URL(url).hostname === "api.openai.com")
-      throw new Error(`Unexpected OpenAI request: ${url}`);
     if (url === "https://api.anthropic.com/v1/models/claude-test")
       return Response.json({ type: "model", id: "claude-test", max_input_tokens: 200000, max_tokens: 32000 });
     if (new URL(url).hostname === "api.anthropic.com")
@@ -51,11 +51,8 @@ export async function startRequirementsServer(
       canvaAllowedUserIds: owner,
       canvaExportHosts: "export-download.canva.com",
       aiProvider: provider,
-      aiModel: "gpt-4.1-2025-04-14",
-      aiApiKey: "fake-only",
-      aiInputTokenBound: 1050000,
+      aiModel: "claude-test",
       aiMaxOutputTokens: 8192,
-      providerBaseUrl: "https://api.openai.com/v1",
       planningGithubToken: "test-token",
       planningRepository: "test/portfolio",
       planningRepositoryId: "123",
@@ -64,7 +61,6 @@ export async function startRequirementsServer(
       planningBackendUrl: "https://portfolio.example",
       implementationModel: "claude-test",
       anthropicApiKey: "test-key",
-      planningInputTokenBound: 1050000,
     }),
   });
   const verifiers = getCanvaVerifiers("requirements-e2e");

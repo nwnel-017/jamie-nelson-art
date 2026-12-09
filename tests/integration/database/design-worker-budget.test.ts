@@ -10,7 +10,7 @@ import {
   authorizeWorker, workerBudget,
 } from "../../../server/services/agent/budget/worker-budget.service";
 import {
-  claimTechnicalDesignJob, finishTechnicalDesignJob, reserveTechnicalDesignJob,
+  claimTechnicalDesignJob, finishTechnicalDesignJob, recordTechnicalDesignPublication, reserveTechnicalDesignJob,
 } from "../../../server/services/agent/implementation/technical-design-jobs.service";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -19,7 +19,7 @@ import messages from "../../../server/api/agent/technical-jobs/[id]/implementati
 import { serverSupabaseServiceRole } from "#supabase/server";
 
 import {
-  chatModel,
+  analysisModel,
   createDesignRequest,
   localDb,
   modelInput,
@@ -36,10 +36,10 @@ afterEach(() => {
 });
 const defaultAllowance = 2_000_000;
 const model = "claude-sonnet-4-6";
-const inputBound = 1_050_000;
+const countedInput = 10;
 const outputCap = 8192;
-const runtimeConfig = { anthropicApiKey: "test-key", planningInputTokenBound: inputBound, aiMaxOutputTokens: outputCap };
-const messagesConfig = { model, apiKey: "test-key", inputBound, outputCap };
+const runtimeConfig = { anthropicApiKey: "test-key", aiMaxOutputTokens: outputCap };
+const messagesConfig = { model, apiKey: "test-key", outputCap };
 const workerTokens = 15;
 const workerRequest = {
   model, messages: [{ role: "user", content: "Implement the approved design" }], max_tokens: 1000, stream: true,
@@ -94,11 +94,13 @@ async function startWorkerServer(t: TestContext, db: ReturnType<typeof localDb>)
 }
 
 // Answer Anthropic model lookups and send Messages calls to `reply`.
-function claudeFetch(reply: typeof fetch, transport: typeof fetch = fetch): typeof fetch {
+function claudeFetch(reply: typeof fetch, transport: typeof fetch = fetch, inputTokens = countedInput): typeof fetch {
   return (url, init) => {
     if (String(url) === `https://api.anthropic.com/v1/models/${model}`) {
       return Promise.resolve(Response.json({ type: "model", id: model, max_input_tokens: 1_000_000, max_tokens: 32_000 }));
     }
+    if (String(url) === "https://api.anthropic.com/v1/messages/count_tokens")
+      return Promise.resolve(Response.json({ input_tokens: inputTokens }));
     if (String(url) === "https://api.anthropic.com/v1/messages") return reply(url, init);
     return transport(url, init);
   };
@@ -116,10 +118,10 @@ function messageStart(startUsage: object = { input_tokens: 10, output_tokens: 1 
   return { type: "message_start", message: { type: "message", id: "msg_test", model, usage: startUsage } };
 }
 
-function completedStream(startUsage?: object, finalUsage: object = { output_tokens: 5 }) {
+function completedStream(startUsage?: object, finalUsage: object = { output_tokens: 5 }, stopReason = "end_turn") {
   return streamEvents(
     messageStart(startUsage),
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: finalUsage },
+    { type: "message_delta", delta: { stop_reason: stopReason }, usage: finalUsage },
     { type: "message_stop" },
   );
 }
@@ -129,9 +131,9 @@ async function setupImplementation(t: TestContext, allowance?: number) {
   const { db, job, run } = fixture;
   const { token } = await authorizeWorker(db, job.id, run);
   const url = await startWorkerServer(t, db);
-  const send = (body: object = workerRequest, jobId = job.id) => fetch(`${url}/jobs/${jobId}/implementation/v1/messages?beta=true`, {
+  const send = (body: object = workerRequest, jobId = job.id, workerToken = token) => fetch(`${url}/jobs/${jobId}/implementation/v1/messages?beta=true`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${workerToken}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   return { ...fixture, send };
@@ -180,7 +182,7 @@ it("scopes worker authorization to its job and run, then completes after settlin
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
-it("counts cache writes and reads as input", async (t) => {
+it("uses Anthropic’s counted input for settlement", async (t) => {
   const { id, db, send } = await setupImplementation(t);
   mockClaude(async () => completedStream(
     { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 30, output_tokens: 1 },
@@ -189,12 +191,12 @@ it("counts cache writes and reads as input", async (t) => {
 
   expect((await send()).status).toBe(200);
   expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
-    status: "running", spent_tokens: 67, stages: { implementation: { input_tokens: 62, cached_tokens: 30, output_tokens: 5 } },
+    status: "running", spent_tokens: 15, stages: { implementation: { input_tokens: 10, cached_tokens: 10, output_tokens: 5 } },
   });
 });
 
-it("stops the worker when its next call cannot reserve the input bound", async (t) => {
-  const worker = await setupImplementation(t, inputBound + workerTokens * 2);
+it("stops the worker when its next call cannot cover the counted input and minimum output", async (t) => {
+  const worker = await setupImplementation(t, countedInput + workerTokens + 15);
   const upstream = vi.fn(async () => completedStream());
   mockClaude(upstream);
 
@@ -206,6 +208,57 @@ it("stops the worker when its next call cannot reserve the input bound", async (
     reservation: null, stop_reason: "insufficient_tokens", spent_tokens: workerTokens,
   });
   expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a manual thinking call when its output floor would exceed the balance", async (t) => {
+  const { send, db, id } = await setupImplementation(t, 1034);
+  const upstream = vi.fn(async () => completedStream());
+  mockClaude(upstream);
+
+  expect((await send({
+    ...workerRequest, max_tokens: 2048, thinking: { type: "enabled", budget_tokens: 1024 },
+  })).status).toBe(422);
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    reservation: null, stop_reason: "insufficient_tokens", spent_tokens: 0,
+  });
+});
+
+it("a worker count error spends nothing and a tool follow-up can settle at max_tokens", async (t) => {
+  const { send, db, id } = await setupImplementation(t, 70);
+  const upstream = vi.fn<typeof fetch>()
+    .mockImplementationOnce(async () => completedStream(undefined, { output_tokens: 5 }, "tool_use"))
+    .mockImplementationOnce(async (_url, init) => {
+      expect(JSON.parse(String(init?.body)).max_tokens).toBe(45);
+      return completedStream(undefined, { output_tokens: 45 }, "max_tokens");
+    });
+  const claude = claudeFetch(upstream);
+  let countFails = true;
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+    countFails && String(url).endsWith("/count_tokens")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : claude(url, init),
+  );
+
+  expect((await send()).status).toBe(502);
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    reservation: null, status: "running", spent_tokens: 0,
+  });
+  countFails = false;
+  expect((await send()).status).toBe(200);
+  const followUp = await send({
+    ...workerRequest,
+    messages: [...workerRequest.messages,
+      { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "read", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "gallery contents" }] },
+    ],
+  });
+  expect(followUp.status).toBe(200);
+  expect(await followUp.text()).toContain('"stop_reason":"max_tokens"');
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    reservation: null, spent_tokens: 70, stages: { implementation: { requests: 2 } },
+  });
 });
 
 it("rejects overlapping worker calls and settles the first call", async (t) => {
@@ -243,19 +296,31 @@ it.for([
   ["upstream failure", () => new Response("Controlled failure", { status: 503 })],
   ["dropped stream", () => streamEvents(messageStart())],
   ["stream without message_stop", () => streamEvents(messageStart(), { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } })],
-] as const)("keeps the worker reservation after %s", async ([_name, reply], t) => {
-  const worker = await setupImplementation(t);
+] as const)("charges the full admitted cap after %s", async ([name, reply], t) => {
+  const allowance = 80;
+  const worker = await setupImplementation(t, allowance);
   const upstream = vi.fn(async () => reply());
   mockClaude(upstream);
-  const before = await inspectBudget(localDb(), { p_id: worker.id, p_owner: owner });
 
-  expect((await worker.send()).status).toBe(422);
-  const stopped = await expectImplementationStopped(worker, {
-    reservation: { stage: "implementation" },
-    stop_reason: "unknown_usage",
-    spent_tokens: before.spent_tokens,
+  expect((await worker.send()).status).toBe(502);
+  const budget = await inspectBudget(localDb(), { p_id: worker.id, p_owner: owner });
+  expect(budget).toMatchObject({
+    status: "running", reservation: null, spent_tokens: allowance,
   });
-  expect(stopped.stages).toEqual(before.stages);
+  expect(budget.stages).toEqual({});
+  if (name === "missing usage") {
+    const { data: completed, error } = await worker.db.rpc("finish_technical_design_job", {
+      p_job_id: worker.job.id, p_run_id: worker.run.runId, p_run_attempt: worker.run.runAttempt,
+    });
+    expect(error).toBeNull();
+    expect(completed).toBe(false);
+    await expect(recordTechnicalDesignPublication(worker.db, worker.job.id, worker.run, {
+      prNumber: 17, head: "a".repeat(40),
+    }, {
+      token: "fake", repository: "test/project", repositoryId: "123", workflowRef: "master",
+      sourceRef: "master", backendUrl: "https://backend.example",
+    })).rejects.toMatchObject({ code: "BUDGET_STOP" });
+  }
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
@@ -279,7 +344,7 @@ it.for([
   { context: "long", inputTokens: 300_000, cachedTokens: 100_000 },
 ])("charges $context implementation context to the original analysis budget", async ({ inputTokens, cachedTokens }, t) => {
   const { db, id } = await setupJob(t);
-  await chatModel(db, id, "analysis", success).generate(modelInput);
+  await analysisModel(db, id, "analysis", success).generate(modelInput);
   const outputTokens = 100;
   const implementationTokens = inputTokens + outputTokens;
   await budgetMessages(messagesConfig, db, id, owner, { ...workerRequest, max_tokens: outputCap }, undefined, claudeFetch(async (_url, init) => {
@@ -288,7 +353,7 @@ it.for([
       { input_tokens: inputTokens - cachedTokens, cache_read_input_tokens: cachedTokens, output_tokens: 1 },
       { output_tokens: outputTokens },
     );
-  }));
+  }, fetch, inputTokens));
   const analysisTokens = usage.input_tokens + usage.output_tokens;
   expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({
     spent_tokens: analysisTokens + implementationTokens,
@@ -297,15 +362,58 @@ it.for([
   });
 });
 
-it("reserves the configured input bound for image requests before forwarding", async (t) => {
-  const { db, id } = await setupJob(t);
-  await budgetMessages(messagesConfig, db, id, owner, {
+it("counts the same image request and caps output at the remaining balance", async (t) => {
+  const { db, id } = await setupJob(t, 12065);
+  const body = {
     ...workerRequest,
     max_tokens: outputCap,
+    tools: [{ name: "read", input_schema: { type: "object" } }],
     messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "ZmFrZQ==" } }] }],
-  }, undefined, claudeFetch(async () => {
-    expect(await inspectBudget(localDb(), { p_id: id, p_owner: owner })).toMatchObject({ reservation: { amount_tokens: inputBound + outputCap } });
-    return completedStream({ input_tokens: 12001, output_tokens: 1 });
-  }));
+  };
+  const upstream = claudeFetch(async (_url, init) => {
+    expect(JSON.parse(String(init?.body))).toEqual({ ...body, max_tokens: 64 });
+    return completedStream({ input_tokens: 12002, output_tokens: 1 });
+  });
+  const count = vi.fn<typeof fetch>(async (_url, init) => {
+    expect(JSON.parse(String(init?.body))).toEqual({ model, messages: body.messages, tools: body.tools });
+    return Response.json({ input_tokens: 12001 });
+  });
+  await budgetMessages(messagesConfig, db, id, owner, body, undefined, (url, init) =>
+    String(url).endsWith("/count_tokens") ? count(url, init) : upstream(url, init));
+  expect(count).toHaveBeenCalledTimes(1);
   expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({ status: "running", reservation: null, spent_tokens: 12006 });
+});
+
+it("a preview revision draws from the published build's remaining allowance", async (t) => {
+  const { db, id, job, run, send } = await setupImplementation(t, 70);
+  const upstream = vi.fn<typeof fetch>()
+    .mockImplementationOnce(async () => completedStream())
+    .mockImplementationOnce(async (_url, init) => {
+      expect(JSON.parse(String(init?.body)).max_tokens).toBe(45);
+      return completedStream();
+    });
+  mockClaude(upstream);
+  expect((await send()).status).toBe(200);
+  const { data: published, error: publicationError } = await db.rpc("record_technical_design_publication", {
+    p_job_id: job.id, p_run_id: run.runId, p_run_attempt: run.runAttempt,
+    p_pr_number: 17, p_head_sha: "b".repeat(40),
+  });
+  expect(publicationError).toBeNull();
+  expect(published).toBe(true);
+  await finishTechnicalDesignJob(db, job.id, run);
+
+  const { data, error } = await db.rpc("submit_preview_feedback", {
+    p_design_id: id, p_repository_sha: "b".repeat(40), p_feedback: "Make the blue lighter",
+  });
+  expect(error).toBeNull();
+  expect(data).toMatchObject({ state: "created" });
+  const revisionId = (data as { job_id: string }).job_id;
+  const revisionRun = { runId: "45", runAttempt: 1 };
+  expect((await claimTechnicalDesignJob(db, revisionId, revisionRun)).claimed).toBe(true);
+  const { token } = await authorizeWorker(db, revisionId, revisionRun);
+  expect((await send(workerRequest, revisionId, token)).status).toBe(200);
+  expect(upstream).toHaveBeenCalledTimes(2);
+  expect(await inspectBudget(db, { p_id: id, p_owner: owner })).toMatchObject({
+    spent_tokens: 30, reservation: null, stages: { implementation: { requests: 2 } },
+  });
 });

@@ -11,7 +11,7 @@ export function budgetStop() {
 
 type BudgetRpcs = Pick<Database["public"]["Functions"],
   | "reserve_budget" | "settle_budget" | "stop_budget" | "inspect_budget"
-  | "mark_budget_usage_uncertain"
+  | "mark_budget_usage_uncertain" | "charge_failed_budget_call"
 >;
 
 async function callBudgetRpc<Name extends keyof BudgetRpcs>(
@@ -69,74 +69,53 @@ export function positiveTokenCount(value: unknown) {
   return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 0;
 }
 
-export function readStreamEvents(bytes: Buffer) {
-  return bytes.toString("utf8").split(/\r?\n\r?\n/).flatMap((block) => {
-    const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
-    if (!data || data === "[DONE]") return [];
-    const event = JSON.parse(data);
-    const name = block.split(/\r?\n/).find((line) => line.startsWith("event:"))?.slice(6).trim();
-    if (name && name !== event.type) throw new Error("Inconsistent stream event");
-    return [event];
-  });
-}
-
-export async function budgetWorkerCall(
+export async function budgetCall<Result>(
   client: SupabaseClient<Database>,
   id: string,
   owner: string,
-  stage: "analysis" | "clarification" | "implementation" | "verification",
-  workerScope: string | undefined,
-  limit: number,
-  inputBound: number,
-  requestedOutput: number,
-  stream: boolean,
-  send: (output: number, requestId: string) => Promise<Response>,
-  readUsage: (bytes: Buffer) => { input: number; cached: number; output: number },
-): Promise<Response> {
+  stage: "analysis" | "clarification" | "implementation",
+  { inputTokens, maxOutput, minOutput = 16 }: { inputTokens: number; maxOutput: number; minOutput?: number },
+  send: (output: number) => Promise<{ result: Result; outputTokens: number; cachedTokens?: number }>,
+): Promise<Result> {
   const requestId = randomUUID();
   const admitted = await reserveBudget(client, {
     p_id: id,
     p_owner: owner,
-    p_allowance: limit,
-    p_input_bound: inputBound,
+    p_allowance: allowance(),
+    p_input_bound: inputTokens,
     p_request_id: requestId,
     p_stage: stage,
-    p_worker_scope: workerScope,
-    p_max_output_tokens: requestedOutput,
+    p_max_output_tokens: maxOutput,
+    p_min_output_tokens: minOutput,
   });
   if (admitted.state !== "reserved") throw budgetStop();
+  const outputCap = admitted.max_output_tokens;
+  if (typeof outputCap !== "number" || !Number.isSafeInteger(outputCap) || outputCap < minOutput || outputCap > maxOutput)
+    throw budgetStop();
+
+  let result;
   try {
-    const admittedOutput = admitted.max_output_tokens;
-    if (typeof admittedOutput !== "number" || !Number.isSafeInteger(admittedOutput) || admittedOutput < 16 || admittedOutput > requestedOutput) {
-      throw new Error("Invalid reserved output limit");
-    }
-    const upstream = await send(admittedOutput, requestId);
-    if (!upstream.ok || !upstream.body) throw new Error("Unknown upstream usage");
-    // Buffer until EOF so terminal success cannot outrun durable settlement.
-    const reader = upstream.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > 32 * 1024 * 1024) { await reader.cancel(); throw new Error("Response too large"); }
-      chunks.push(value);
-    }
-    const bytes = Buffer.concat(chunks);
-    const usage = readUsage(bytes);
-    const settled = await settleBudget(client, {
+    result = await send(outputCap);
+    if (!Number.isSafeInteger(result.outputTokens) || result.outputTokens < 0 || result.outputTokens > outputCap)
+      throw new Error("Invalid Claude output usage");
+  } catch {
+    const settled = await callBudgetRpc(client, "charge_failed_budget_call", {
       p_id: id,
       p_owner: owner,
       p_request_id: requestId,
-      p_input_tokens: usage.input,
-      p_cached_tokens: usage.cached,
-      p_output_tokens: usage.output,
     });
-    if (settled.state !== "settled") throw new Error("Unsettled usage");
-    return new Response(bytes, { headers: { "content-type": stream ? "text/event-stream" : "application/json" } });
-  } catch {
-    await markBudgetUsageUncertain(client, { p_id: id, p_owner: owner, p_request_id: requestId });
-    throw budgetStop();
+    if (settled.state !== "settled") throw budgetStop();
+    throw new HandoffError(502, "Claude did not return usable usage. The full call allowance was charged.");
   }
+
+  const settled = await settleBudget(client, {
+    p_id: id,
+    p_owner: owner,
+    p_request_id: requestId,
+    p_input_tokens: inputTokens,
+    p_cached_tokens: Math.min(inputTokens, result.cachedTokens ?? 0),
+    p_output_tokens: result.outputTokens,
+  });
+  if (settled.state !== "settled") throw budgetStop();
+  return result.result;
 }

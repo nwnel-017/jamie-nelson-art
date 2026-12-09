@@ -3,27 +3,32 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "../../types/supabase/database";
 import { createAiModel } from "../../server/utils/agent/models/model-factory";
-import type { ModelCall } from "../../server/utils/agent/models/ai-model";
 
 export const owner = "budget-owner";
-export const chatConfig = {
-  aiProvider: "chat-completions",
-  aiInputTokenBound: 1047576,
+export const analysisConfig = {
+  aiProvider: "anthropic",
   aiMaxOutputTokens: 8192,
-  aiModel: "gpt-4.1-2025-04-14",
-  aiApiKey: "fake",
-  providerBaseUrl: "https://api.openai.com/v1",
+  aiModel: "claude-test",
+  anthropicApiKey: "fake",
 };
 
 export const usage = { input_tokens: 1000, output_tokens: 100, cached_tokens: 500 };
-export const success: ModelCall = async () => ({ usage, text: "{}" });
-export function chatModel(
+export const success = async () => ({ usage, text: "{}" });
+export function analysisModel(
   db: ReturnType<typeof localDb>,
   id: string,
   stage: "analysis" | "clarification",
-  call: ModelCall,
+  call: () => Promise<{ usage: Pick<typeof usage, "output_tokens" | "cached_tokens">; text?: string }>,
 ) {
-  return createAiModel(chatConfig, db, id, owner, stage, call);
+  return createAiModel(analysisConfig, db, id, owner, stage, async (url) => {
+    if (String(url).endsWith("/count_tokens")) return Response.json({ input_tokens: usage.input_tokens });
+    const result = await call();
+    return Response.json({
+      stop_reason: result.text === undefined ? "max_tokens" : "end_turn",
+      usage: { output_tokens: result.usage.output_tokens, cache_read_input_tokens: result.usage.cached_tokens },
+      content: result.text === undefined ? [] : [{ type: "text", text: result.text }],
+    });
+  });
 }
 export const modelInput = {
   systemPrompt: "Return JSON",

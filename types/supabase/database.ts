@@ -433,8 +433,9 @@ export type Database = {
       complete_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
       inspect_budget: { Args: { p_id: string; p_owner: string }; Returns: Json }
       inspect_budget_worker: { Args: { p_id: string; p_owner: string; p_scope: string }; Returns: Json }
+      charge_failed_budget_call: { Args: { p_id: string; p_owner: string; p_request_id: string }; Returns: Json }
       mark_budget_usage_uncertain: { Args: { p_id: string; p_owner: string; p_request_id: string }; Returns: Json }
-      reserve_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_stage: string; p_allowance: number; p_input_bound: number; p_max_output_tokens: number; p_require_full_output?: boolean; p_worker_scope?: string }; Returns: Json }
+      reserve_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_stage: string; p_allowance: number; p_input_bound: number; p_max_output_tokens: number; p_require_full_output?: boolean; p_worker_scope?: string; p_min_output_tokens?: number }; Returns: Json }
       settle_budget: { Args: { p_id: string; p_owner: string; p_request_id: string; p_input_tokens: number; p_cached_tokens: number; p_output_tokens: number }; Returns: Json }
       stop_budget: { Args: { p_id: string; p_owner: string; p_reason: string }; Returns: Json }
       reserve_technical_design_job: { Args: { p_request_id: string; p_user_id: string; p_repository_sha: string; p_prompt_version: string; p_model: string }; Returns: Json }

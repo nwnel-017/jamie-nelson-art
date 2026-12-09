@@ -1,4 +1,4 @@
-import { budgetStop, positiveTokenCount } from "../budget/budget.service";
+import { budgetStop } from "../budget/budget.service";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "#types/supabase/database";
 import { getRequestWithDraft } from "@server/services/agent/requirements/design-drafts.service";
@@ -40,18 +40,15 @@ function implementationResponse(job: TechnicalDesignJob, draftVersion: number) {
   };
 }
 
-// Confirm the Claude model exists and its context window fits the input bound.
+// Resolve the model alias before recording the job.
 async function resolveModel(model: string, anthropic: PlanningConfig["anthropic"]) {
   try {
     const info = await getClaudeModel(model, anthropic.apiKey);
-    if (info.max_input_tokens > positiveTokenCount(anthropic.inputBound)) {
-      throw new Error("Claude context window exceeds the configured input bound");
-    }
     return info.id;
   } catch {
     throw new HandoffError(
       503,
-      "Confirm the configured Claude model, Anthropic API key, and planning input bound.",
+      "Confirm the configured Claude model and Anthropic API key.",
       "PLANNING_NOT_CONFIGURED",
     );
   }

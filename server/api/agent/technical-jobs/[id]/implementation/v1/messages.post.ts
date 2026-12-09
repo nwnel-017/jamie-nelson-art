@@ -21,7 +21,6 @@ export default defineEventHandler(async (event) => {
     return await budgetMessages({
       model: job.model,
       apiKey: config.anthropicApiKey,
-      inputBound: config.planningInputTokenBound,
       outputCap: config.aiMaxOutputTokens,
     }, client, job.design_request_id, owner, body, getHeader(event, "anthropic-beta"));
   } catch (error) { throw agentRequestError(error, "Implementation inference stopped."); }

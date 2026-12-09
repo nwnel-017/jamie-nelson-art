@@ -4,23 +4,20 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const input = { systemPrompt: "JSON", instructions: "test", changeOptions: [] };
 
 beforeEach(() => vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "10000"));
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
+afterEach(() => vi.unstubAllEnvs());
 
-test.each(["unknown", "chat-completions"])(
+test.each(["unknown", "anthropic"])(
   "invalid %s configuration stops the budget before inference",
   async (aiProvider) => {
     const rpc = vi.fn().mockResolvedValue({ data: { state: "stopped" }, error: null });
-    const call = vi.fn();
-    const model = createAiModel({ aiProvider }, { rpc } as never, "update", "owner", "analysis", call);
+    const request = vi.fn<typeof fetch>();
+    const model = createAiModel({ aiProvider }, { rpc } as never, "update", "owner", "analysis", request);
 
     await expect(model.generate(input)).rejects.toMatchObject({ code: "BUDGET_STOP" });
     expect(rpc).toHaveBeenCalledWith("stop_budget", expect.objectContaining({
       p_reason: "unsupported_provider",
     }));
-    expect(call).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
   },
 );
 
@@ -29,8 +26,7 @@ test("the explicit test provider runs without paid provider settings", async () 
     .mockResolvedValueOnce({ data: { state: "reserved", max_output_tokens: 100 }, error: null })
     .mockResolvedValueOnce({ data: { state: "settled" }, error: null });
   const request = vi.fn();
-  vi.stubGlobal("fetch", request);
-  const model = createAiModel({ aiProvider: "test" }, { rpc } as never, "update", "owner", "analysis");
+  const model = createAiModel({ aiProvider: "test" }, { rpc } as never, "update", "owner", "analysis", request);
 
   const result = await model.generate(input);
   expect(JSON.parse(result.text).clarifying_questions).toHaveLength(3);
@@ -41,36 +37,47 @@ test("the explicit test provider runs without paid provider settings", async () 
   expect(request).not.toHaveBeenCalled();
 });
 
-test("the chat provider uses the configured model, URL, and output limit", async () => {
+test("analysis counts the Claude payload and uses the admitted output cap", async () => {
   const rpc = vi.fn()
-    .mockResolvedValueOnce({ data: { state: "reserved", max_output_tokens: 512 }, error: null })
+    .mockResolvedValueOnce({ data: { state: "reserved", max_output_tokens: 64 }, error: null })
     .mockResolvedValueOnce({ data: { state: "settled" }, error: null });
-  const request = vi.fn((_url: URL, _init: RequestInit) => Promise.resolve(Response.json({
-    id: "completion",
-    model: "configured-model-2026-03-05",
-    service_tier: "default",
-    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-    choices: [{ finish_reason: "stop", message: { content: "{}" } }],
-  })));
-  vi.stubGlobal("fetch", request);
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ input_tokens: 90 }))
+    .mockResolvedValueOnce(Response.json({
+      stop_reason: "max_tokens",
+      usage: { input_tokens: 91, output_tokens: 5 },
+      content: [{ type: "text", text: "{}" }],
+    }));
   const model = createAiModel({
-    aiProvider: "chat-completions",
-    aiApiKey: "fake-key",
-    aiModel: "configured-model",
-    providerBaseUrl: "https://provider.example/v1/",
-    aiInputTokenBound: "6000",
-    aiMaxOutputTokens: "512",
-  }, { rpc } as never, "update", "owner", "analysis");
+    aiProvider: "anthropic", anthropicApiKey: "fake", aiModel: "claude-test", aiMaxOutputTokens: 512,
+  }, { rpc } as never, "update", "owner", "analysis", request);
 
-  await expect(model.generate(input)).resolves.toEqual({ text: "{}" });
-  expect(rpc).toHaveBeenCalledWith("reserve_budget", expect.objectContaining({
-    p_input_bound: 6000,
-    p_max_output_tokens: 512,
-  }));
-  const [url, init] = request.mock.calls[0]!;
-  expect(url.href).toBe("https://provider.example/v1/chat/completions");
-  expect(JSON.parse(String(init.body))).toMatchObject({
-    model: "configured-model",
-    max_completion_tokens: 512,
+  await expect(model.generate({
+    ...input, image: { bytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" },
+  })).resolves.toEqual({ text: "{}" });
+  const [countUrl, count] = request.mock.calls[0]!;
+  const [url, inference] = request.mock.calls[1]!;
+  expect(countUrl).toBe("https://api.anthropic.com/v1/messages/count_tokens");
+  expect(url).toBe("https://api.anthropic.com/v1/messages");
+  const counted = JSON.parse(String(count?.body));
+  expect(counted.messages[0].content[1]).toEqual({
+    type: "image", source: { type: "base64", media_type: "image/png", data: "AQID" },
   });
+  expect(JSON.parse(String(inference?.body))).toEqual({ ...counted, max_tokens: 64 });
+  expect(rpc).toHaveBeenCalledWith("reserve_budget", expect.objectContaining({ p_input_bound: 90 }));
+  expect(rpc).toHaveBeenCalledWith("settle_budget", expect.objectContaining({
+    p_input_tokens: 90, p_output_tokens: 5,
+  }));
+});
+
+test("a failed count does not reserve tokens or send inference", async () => {
+  const rpc = vi.fn();
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const model = createAiModel({
+    aiProvider: "anthropic", anthropicApiKey: "fake", aiModel: "claude-test", aiMaxOutputTokens: 512,
+  }, { rpc } as never, "update", "owner", "clarification", request);
+
+  await expect(model.generate(input)).rejects.toMatchObject({ statusCode: 502 });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(rpc).not.toHaveBeenCalled();
 });

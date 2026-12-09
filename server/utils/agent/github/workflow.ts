@@ -15,7 +15,7 @@ export interface PlanningConnection {
 
 export interface PlanningConfig extends PlanningConnection {
   model: string;
-  anthropic: { apiKey: string; inputBound: string | number };
+  anthropic: { apiKey: string };
   promptVersion: string;
 }
 
@@ -28,7 +28,6 @@ interface RuntimePlanningConfig {
   planningBackendUrl: string;
   implementationModel?: string;
   anthropicApiKey?: string;
-  planningInputTokenBound?: string | number;
 }
 
 function invalidPlanningConfig(fields: string[]): never {
@@ -100,7 +99,7 @@ export function readPlanningConfig(config: RuntimePlanningConfig): PlanningConfi
   return {
     ...connection,
     model: result.data.NUXT_IMPLEMENTATION_MODEL,
-    anthropic: { apiKey: result.data.NUXT_ANTHROPIC_API_KEY, inputBound: config.planningInputTokenBound ?? 0 },
+    anthropic: { apiKey: result.data.NUXT_ANTHROPIC_API_KEY },
     promptVersion: TECHNICAL_PROMPT_VERSION,
   };
 }
