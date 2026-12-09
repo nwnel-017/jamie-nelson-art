@@ -17,8 +17,8 @@ import { serverSupabaseServiceRole } from "#supabase/server";
 import { getCanvaVerifiers } from "../../../server/utils/agent/canva/canva";
 
 import {
-  chatConfig,
-  chatModel,
+  analysisConfig,
+  analysisModel,
   createDesignRequest,
   localDb,
   modelInput,
@@ -33,16 +33,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-const chatReservation = chatConfig.aiInputTokenBound + chatConfig.aiMaxOutputTokens;
-const chatTokens = usage.input_tokens + usage.output_tokens;
+const analysisReservation = usage.input_tokens + analysisConfig.aiMaxOutputTokens;
+const analysisTokens = usage.input_tokens + usage.output_tokens;
 
-function chatResponse(text: string) {
+function analysisResponse(text: string) {
   return Response.json({
-    id: "chatcmpl_fake",
-    model: chatConfig.aiModel,
-    service_tier: "default",
-    usage: { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: chatTokens, prompt_tokens_details: { cached_tokens: usage.cached_tokens } },
-    choices: [{ finish_reason: "stop", message: { content: text } }],
+    stop_reason: "end_turn",
+    usage: { output_tokens: usage.output_tokens, cache_read_input_tokens: usage.cached_tokens },
+    content: [{ type: "text", text }],
   });
 }
 
@@ -59,11 +57,11 @@ it("rejects overlapping inference before forwarding it", async () => {
     await untilReleased;
     return success(modelInput, "");
   });
-  const firstCall = chatModel(db, id, "analysis", slowCall).generate(modelInput);
+  const firstCall = analysisModel(db, id, "analysis", slowCall).generate(modelInput);
   try {
     await Promise.race([started, firstCall]);
     await expect(
-      chatModel(localDb(), id, "analysis", slowCall).generate(modelInput),
+      analysisModel(localDb(), id, "analysis", slowCall).generate(modelInput),
     ).rejects.toMatchObject({ code: "BUDGET_IN_PROGRESS" });
     expect(slowCall).toHaveBeenCalledTimes(1);
   } finally {
@@ -106,7 +104,7 @@ it("keeps a reservation scoped to its design update, owner and inference call", 
 it.each(["success", "stop"])(
   "authenticated clarification %s keeps the same analysis budget and draft history",
   async (outcome) => {
-    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", outcome === "stop" ? String(chatReservation) : "2000000");
+    vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", outcome === "stop" ? String(analysisTokens + usage.input_tokens + 15) : "2000000");
     const db = localDb();
     const id = await createDesignRequest(db);
     const submissionId = randomUUID();
@@ -120,7 +118,7 @@ it.each(["success", "stop"])(
     });
     const { text: initialText } = await createTestModel()(modelInput);
     const result = await new VerificationAgent(
-      chatModel(db, id, "analysis", async () => ({ usage, text: initialText })),
+      analysisModel(db, id, "analysis", async () => ({ usage, text: initialText })),
     ).run(modelInput);
     const saved = await finishAnalysis(db, {
       requestId: id,
@@ -138,7 +136,7 @@ it.each(["success", "stop"])(
     });
     vi.stubGlobal("setHeader", () => {});
     vi.stubGlobal("useRuntimeConfig", () => ({
-      ...chatConfig,
+      ...analysisConfig,
       canvaAppId: "budget-app",
       canvaAllowedUserIds: owner,
     }));
@@ -146,16 +144,18 @@ it.each(["success", "stop"])(
     vi.stubGlobal(
       "fetch",
       async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        if (String(url) !== "https://api.openai.com/v1/chat/completions")
+        if (String(url) === "https://api.anthropic.com/v1/messages/count_tokens")
+          return Response.json({ input_tokens: usage.input_tokens });
+        if (String(url) !== "https://api.anthropic.com/v1/messages")
           return transport(url, init);
         const payload = JSON.parse(String(init?.body));
-        const data = JSON.parse(payload.messages[1].content[0].text);
+        const data = JSON.parse(payload.messages[0].content[0].text);
         const { text } = await createTestModel()({
           ...modelInput,
           draft: data.design_draft,
           answers: data.user_answers,
         });
-        return chatResponse(text);
+        return analysisResponse(text);
       },
     );
     const app = createApp();
@@ -200,11 +200,11 @@ it.each(["success", "stop"])(
         expect(
           await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
         ).toMatchObject({
-          spent_tokens: chatTokens * 2,
+          spent_tokens: analysisTokens * 2,
           reservation: null,
           stages: {
-            analysis: { spent_tokens: chatTokens },
-            clarification: { spent_tokens: chatTokens },
+            analysis: { spent_tokens: analysisTokens },
+            clarification: { spent_tokens: analysisTokens },
           },
         });
       }
@@ -217,22 +217,22 @@ it.each(["success", "stop"])(
 );
 
 it("spends the whole allowance on incomplete output, then stops the next call", async () => {
-  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(chatReservation));
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(analysisReservation));
   const db = localDb();
   const id = await createDesignRequest(db);
   try {
     // Incomplete output: usage is known but there is no text.
     await expect(
-      chatModel(db, id, "analysis", async () => ({
-        usage: { input_tokens: chatConfig.aiInputTokenBound, output_tokens: chatConfig.aiMaxOutputTokens, cached_tokens: 0 },
+      analysisModel(db, id, "analysis", async () => ({
+        usage: { input_tokens: usage.input_tokens, output_tokens: analysisConfig.aiMaxOutputTokens, cached_tokens: 0 },
       })).generate(modelInput),
     ).rejects.toMatchObject({ statusCode: 502 });
     expect(
       await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
-    ).toMatchObject({ spent_tokens: chatReservation, reservation: null });
+    ).toMatchObject({ spent_tokens: analysisReservation, reservation: null });
     const neverCalled = vi.fn();
     await expect(
-      chatModel(localDb(), id, "clarification", neverCalled).generate(modelInput),
+      analysisModel(localDb(), id, "clarification", neverCalled).generate(modelInput),
     ).rejects.toMatchObject({ code: "BUDGET_STOP" });
     expect(neverCalled).not.toHaveBeenCalled();
     expect(
@@ -245,14 +245,14 @@ it("spends the whole allowance on incomplete output, then stops the next call", 
 
 it("stops a call whose reservation would exceed the remaining allowance", async () => {
   // Enough for the first call, but the second reservation needs more than what is left.
-  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(chatReservation + chatTokens - 1));
+  vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", String(analysisTokens + usage.input_tokens + 15));
   const db = localDb();
   const id = await createDesignRequest(db);
   try {
-    await chatModel(db, id, "analysis", success).generate(modelInput);
+    await analysisModel(db, id, "analysis", success).generate(modelInput);
     const neverCalled = vi.fn();
     await expect(
-      chatModel(db, id, "clarification", neverCalled).generate(modelInput),
+      analysisModel(db, id, "clarification", neverCalled).generate(modelInput),
     ).rejects.toMatchObject({ code: "BUDGET_STOP" });
     expect(neverCalled).not.toHaveBeenCalled();
     expect(
@@ -260,7 +260,7 @@ it("stops a call whose reservation would exceed the remaining allowance", async 
     ).toMatchObject({
       status: "stopped",
       stop_reason: "insufficient_tokens",
-      spent_tokens: chatTokens,
+      spent_tokens: analysisTokens,
       reservation: null,
     });
   } finally {
@@ -277,10 +277,10 @@ it.each([
   ],
   [
     "out-of-bound usage",
-    async () => ({ usage: { input_tokens: chatConfig.aiInputTokenBound + 1, output_tokens: 1, cached_tokens: 0 }, text: "{}" }),
+    async () => ({ usage: { input_tokens: usage.input_tokens, output_tokens: analysisConfig.aiMaxOutputTokens + 1, cached_tokens: 0 }, text: "{}" }),
   ],
 ] as const)(
-  "retains the full hold after %s and never retries inference",
+  "charges the full cap after %s and never retries inference",
   async (_name, call) => {
     vi.stubEnv("AI_DESIGN_BUDGET_TOKENS", "2000000");
     const db = localDb();
@@ -288,19 +288,18 @@ it.each([
     const modelCall = vi.fn(call);
     try {
       await expect(
-        chatModel(db, id, "analysis", modelCall).generate(modelInput),
-      ).rejects.toMatchObject({ code: "BUDGET_STOP" });
+        analysisModel(db, id, "analysis", modelCall).generate(modelInput),
+      ).rejects.toMatchObject({ statusCode: 502 });
       expect(modelCall).toHaveBeenCalledTimes(1);
       expect(
         await inspectBudget(localDb(), { p_id: id, p_owner: owner }),
       ).toMatchObject({
-        status: "stopped",
-        spent_tokens: 0,
-        reservation: { amount_tokens: chatReservation },
+        status: "running",
+        spent_tokens: analysisReservation,
+        reservation: null,
       });
-      await expect(
-        chatModel(db, id, "clarification", modelCall).generate(modelInput),
-      ).rejects.toMatchObject({ code: "BUDGET_STOP" });
+      await expect(analysisModel(db, id, "clarification", success).generate(modelInput))
+        .resolves.toEqual({ text: "{}" });
       expect(modelCall).toHaveBeenCalledTimes(1);
     } finally {
       await db.from("design_requests").delete().eq("id", id);
@@ -317,7 +316,7 @@ it.each(["", "0", "-1", "NaN", "0.0000000001"])(
     const neverCalled = vi.fn();
     try {
       await expect(
-        chatModel(db, id, "analysis", neverCalled).generate(modelInput),
+        analysisModel(db, id, "analysis", neverCalled).generate(modelInput),
       ).rejects.toMatchObject({ code: "BUDGET_STOP" });
       expect(neverCalled).not.toHaveBeenCalled();
       expect(

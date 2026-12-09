@@ -14,7 +14,7 @@ const config: PlanningConfig = {
   backendUrl: "https://backend.example",
   promptVersion: "image-implementation-v1",
   model: "configured-model",
-  anthropic: { apiKey: "test-key", inputBound: 1_050_000 },
+  anthropic: { apiKey: "test-key" },
 };
 
 const unauthorized = (error: unknown) =>

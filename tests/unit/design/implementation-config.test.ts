@@ -15,7 +15,7 @@ const config: PlanningConfig = {
   backendUrl: "https://backend.example",
   promptVersion: "image-implementation-v1",
   model: "claude-sonnet-4-6",
-  anthropic: { apiKey: "test-key", inputBound: 1_050_000 },
+  anthropic: { apiKey: "test-key" },
 };
 
 test("planning config fails closed and requires a dedicated HTTPS backend origin", () => {
@@ -28,7 +28,6 @@ test("planning config fails closed and requires a dedicated HTTPS backend origin
     planningBackendUrl: config.backendUrl,
     implementationModel: config.model,
     anthropicApiKey: config.anthropic.apiKey,
-    planningInputTokenBound: config.anthropic.inputBound,
   };
   assert.deepEqual(readPlanningConfig(runtime), config);
   for (const update of [

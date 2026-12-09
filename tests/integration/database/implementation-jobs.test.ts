@@ -36,7 +36,7 @@ import {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 const claudeModel = "claude-test";
-const anthropic = { apiKey: "test-key", inputBound: 1_050_000 };
+const anthropic = { apiKey: "test-key" };
 
 // Stand-in for the Anthropic model lookup.
 function claudeModelInfo(input: RequestInfo | URL) {
@@ -54,9 +54,13 @@ async function settleImplementation(client: ReturnType<typeof localClient>, id: 
     { type: "message_stop" },
   ];
   await budgetMessages(
-    { model: claudeModel, apiKey: anthropic.apiKey, inputBound: anthropic.inputBound, outputCap: 8192 },
+    { model: claudeModel, apiKey: anthropic.apiKey, outputCap: 8192 },
     client, id, owner, { model: claudeModel, messages: [], max_tokens: 1000, stream: true }, undefined,
-    async (input) => claudeModelInfo(input) ?? new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")),
+    async (input) => {
+      if (String(input) === "https://api.anthropic.com/v1/messages/count_tokens")
+        return Response.json({ input_tokens: 10 });
+      return claudeModelInfo(input) ?? new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+    },
   );
 }
 

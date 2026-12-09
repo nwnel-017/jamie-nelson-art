@@ -32,19 +32,9 @@ export async function fakeCompletion() {
   const response = responses.shift();
   if (!response) throw new Error("Unexpected model call");
   return Response.json({
-    id: `chatcmpl-${randomUUID()}`,
-    model: "gpt-4.1-2025-04-14",
-    service_tier: "default",
-    usage: {
-      prompt_tokens: 100,
-      completion_tokens: 50,
-      total_tokens: 150,
-      prompt_tokens_details: { cached_tokens: 0 },
-    },
-    choices: [{
-      finish_reason: response instanceof Error ? "length" : "stop",
-      message: { content: response instanceof Error ? "" : JSON.stringify(response) },
-    }],
+    stop_reason: response instanceof Error ? "max_tokens" : "end_turn",
+    usage: { output_tokens: 50 },
+    content: [{ type: "text", text: response instanceof Error ? "{" : JSON.stringify(response) }],
   });
 }
 export const downloadImage = async () =>

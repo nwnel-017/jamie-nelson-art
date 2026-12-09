@@ -25,7 +25,6 @@ const config = {
   planningBackendUrl: "https://backend.example",
   implementationModel: "claude-test",
   anthropicApiKey: "test-key",
-  planningInputTokenBound: 1_050_000,
 };
 
 function request(body: unknown) {
