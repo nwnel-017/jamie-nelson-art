@@ -32,10 +32,6 @@ declare
   manual_reason text;
   job_id uuid;
 begin
-  if p_feedback is not null and (p_feedback !~ '[^[:space:]]' or char_length(p_feedback) > 4000) then
-    return jsonb_build_object('state', 'invalid');
-  end if;
-
   -- Serialize feedback with job reservations on this design.
   perform 1 from public.design_requests where id = p_design_id for update;
   select job.* into first_build from public.technical_design_jobs job
@@ -56,9 +52,6 @@ begin
     if latest.status in ('dispatching', 'queued', 'running') then
       return jsonb_build_object('state', 'received');
     end if;
-  end if;
-  if p_feedback is null then
-    return jsonb_build_object('state', case when latest.status = 'failed' then 'manual_review' else 'available' end);
   end if;
 
   if latest.revision >= revision_limit then
@@ -81,8 +74,6 @@ begin
   ) returning id into job_id;
   if manual_reason is not null then return jsonb_build_object('state', 'manual_review'); end if;
   return jsonb_build_object('state', 'created', 'job_id', job_id);
-exception when unique_violation then
-  return jsonb_build_object('state', 'received');
 end; $$;
 
 revoke all on function public.submit_preview_feedback(uuid,text,text) from public, anon, authenticated;

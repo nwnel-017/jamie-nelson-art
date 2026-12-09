@@ -44,9 +44,7 @@ test("visitor can browse a collection and its artwork", async ({ page }) => {
 test("the artist can dismiss feedback and retry without losing their text", async ({ page }) => {
   const requests: string[] = [];
   await page.route("**/api/agent/preview-feedback", async (route) => {
-    const { feedback } = route.request().postDataJSON();
-    if (feedback === undefined) return route.fulfill({ json: { state: "available" } });
-    requests.push(feedback);
+    requests.push(route.request().postDataJSON().feedback);
     return requests.length === 1
       ? route.fulfill({ status: 503, json: { statusMessage: "Could not send feedback. Please retry." } })
       : route.fulfill({ json: { state: "received" } });
@@ -76,9 +74,8 @@ test("the artist can dismiss feedback and retry without losing their text", asyn
 });
 
 test("the artist can keep browsing a preview after feedback goes to developer review", async ({ page }) => {
-  await page.route("**/api/agent/preview-feedback", (route) => route.fulfill({
-    json: { state: route.request().postDataJSON().feedback ? "manual_review" : "available" },
-  }));
+  await page.route("**/api/agent/preview-feedback", (route) =>
+    route.fulfill({ json: { state: "manual_review" } }));
   await page.goto("/artworks/gallery");
   await page.getByRole("button", { name: "This doesn’t look right" }).click();
   const dialog = page.getByRole("dialog");

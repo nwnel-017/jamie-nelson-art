@@ -10,37 +10,6 @@ const sending = ref(false);
 const error = ref("");
 const needsSignIn = ref(false);
 const message = ref("");
-let poll: ReturnType<typeof setInterval> | undefined;
-
-function stopPolling() {
-  clearInterval(poll);
-  poll = undefined;
-}
-
-function updateStatus(state: string) {
-  if (state === "received") {
-    message.value = "Feedback received.";
-    poll ??= setInterval(() => void checkStatus(), 10000);
-  } else if (state === "manual_review") {
-    message.value = "Feedback received. Developer review is needed.";
-    stopPolling();
-  } else if (state === "available" && poll) {
-    message.value = "Your changes are ready. Open the latest preview from your email.";
-    stopPolling();
-  }
-}
-
-async function checkStatus() {
-  try {
-    const { state } = await $fetch("/api/agent/preview-feedback", {
-      method: "POST",
-      body: {},
-    });
-    updateStatus(state);
-  } catch {
-    // The preview remains available if its feedback status cannot be fetched.
-  }
-}
 
 function openFeedback() {
   error.value = "";
@@ -59,7 +28,10 @@ async function sendFeedback() {
       method: "POST",
       body: { feedback: text },
     });
-    updateStatus(state);
+    message.value =
+      state === "manual_review"
+        ? "Feedback received. Developer review is needed."
+        : "Feedback received. We’ll email you when your changes are ready.";
     feedback.value = "";
     dialog.value?.close();
   } catch (failure) {
@@ -76,11 +48,6 @@ async function sendFeedback() {
     sending.value = false;
   }
 }
-
-onMounted(() => {
-  if (isDesignPreview) void checkStatus();
-});
-onUnmounted(stopPolling);
 </script>
 
 <template>

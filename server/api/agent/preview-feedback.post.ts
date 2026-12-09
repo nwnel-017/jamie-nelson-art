@@ -9,23 +9,19 @@ import {
   HandoffError,
 } from "@server/utils/agent/http/errors";
 import {
-  dispatchPlanningWorkflow,
   readPlanningConfig,
   resolvePlanningCommit,
 } from "@server/utils/agent/github/workflow";
-import {
-  markTechnicalJobDispatched,
-  markTechnicalJobDispatchFailed,
-} from "@server/services/agent/implementation/technical-design-jobs.service";
+import { dispatchTechnicalJob } from "@server/services/agent/implementation/technical-design-jobs.service";
 
 const inputSchema = z
   .object({
-    feedback: z.string().trim().min(1).max(4000).optional(),
+    feedback: z.string().trim().min(1).max(4000),
   })
   .strict();
 const outcomeSchema = z.discriminatedUnion("state", [
   z.object({
-    state: z.enum(["available", "received", "manual_review", "unavailable", "invalid"]),
+    state: z.enum(["received", "manual_review", "unavailable"]),
   }),
   z.object({ state: z.literal("created"), job_id: z.uuid() }),
 ]);
@@ -60,26 +56,16 @@ export default defineEventHandler(async (event) => {
       );
 
     const client = serverSupabaseServiceRole<Database>(event);
-    const submit = async (repositorySha: string, feedback: string | null) => {
-      const { data, error } = await client.rpc("submit_preview_feedback", {
-        p_design_id: designId,
-        p_repository_sha: repositorySha,
-        p_feedback: feedback,
-      });
-      const result = outcomeSchema.safeParse(data);
-      if (error || !result.success)
-        throw new HandoffError(
-          503,
-          "Could not check preview feedback. Please retry.",
-        );
-      return result.data;
-    };
-
-    const { feedback } = parsed.data;
-    if (feedback === undefined) return { state: (await submit("", null)).state };
-
     const config = readPlanningConfig(runtime);
-    const result = await submit(await resolvePlanningCommit(config, designId), feedback);
+    const { data, error } = await client.rpc("submit_preview_feedback", {
+      p_design_id: designId,
+      p_repository_sha: await resolvePlanningCommit(config, designId),
+      p_feedback: parsed.data.feedback,
+    });
+    const outcome = outcomeSchema.safeParse(data);
+    if (error || !outcome.success)
+      throw new HandoffError(503, "Could not send feedback. Please retry.");
+    const result = outcome.data;
     if (result.state === "received" || result.state === "manual_review")
       return { state: result.state };
     if (result.state !== "created")
@@ -88,22 +74,13 @@ export default defineEventHandler(async (event) => {
         "This preview is unavailable for feedback. Open the latest verified preview.",
       );
 
-    let runId: string;
     try {
-      ({ runId } = await dispatchPlanningWorkflow(
-        config,
-        result.job_id,
-        designId,
-      ));
+      await dispatchTechnicalJob(client, config, result.job_id, designId);
     } catch (error) {
-      if (error instanceof HandoffError && error.code === "DISPATCH_FAILED") {
-        await markTechnicalJobDispatchFailed(client, result.job_id);
-        return { state: "manual_review" };
-      }
-      // The worker can claim this reservation if GitHub received the dispatch.
-      return { state: "received" };
+      // A failed dispatch needs a developer; otherwise the worker can still claim the job.
+      const failed = error instanceof HandoffError && error.code === "DISPATCH_FAILED";
+      return { state: failed ? "manual_review" : "received" };
     }
-    await markTechnicalJobDispatched(client, result.job_id, runId);
     return { state: "received" };
   } catch (error) {
     throw agentRequestError(error, "Could not send feedback. Please retry.");

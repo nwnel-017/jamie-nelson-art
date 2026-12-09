@@ -6,14 +6,12 @@ import { getClaudeModel } from "@server/utils/agent/models/claude-model";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
   resolvePlanningCommit,
-  dispatchPlanningWorkflow,
   type PlanningConfig,
 } from "@server/utils/agent/github/workflow";
 import {
   getTechnicalDesignJobForDraft,
   reserveTechnicalDesignJob,
-  markTechnicalJobDispatched,
-  markTechnicalJobDispatchFailed,
+  dispatchTechnicalJob,
   expireStaleTechnicalDesignJob,
   type TechnicalDesignJob,
 } from "@server/services/agent/implementation/technical-design-jobs.service";
@@ -100,19 +98,8 @@ export async function executeDesignRequest(
     model,
   });
   if (!created) return implementationResponse(job, request.draft.version);
-  let runId: string;
-  try {
-    // begin code execution
-    ({ runId } = await dispatchPlanningWorkflow(config, job.id, id));
-  } catch (error) {
-    // A network error may mean GitHub accepted the workflow. Keep dispatching
-    // and let its worker claim the same job; never automatically dispatch again.
-    if (error instanceof HandoffError && error.code === "DISPATCH_FAILED") {
-      await markTechnicalJobDispatchFailed(supabase, job.id);
-    }
-    throw error;
-  }
-  await markTechnicalJobDispatched(supabase, job.id, runId);
+  // begin code execution
+  await dispatchTechnicalJob(supabase, config, job.id, id);
   // The worker may have claimed or finished before the dispatch response arrived.
   const dispatched = await getTechnicalDesignJobForDraft(
     supabase,
