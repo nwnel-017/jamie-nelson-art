@@ -763,7 +763,7 @@ for (const outcome of ["ready", "failure"] as const) {
   });
 }
 
-test("preview feedback creates one revision of the published build, then hands off", async () => {
+test("preview feedback creates two revisions of the published build, then hands off", async () => {
   const client = localClient();
   const userId = `preview-feedback-${randomUUID()}`;
   const design = await createDesignRequest(client, userId);
@@ -823,9 +823,15 @@ test("preview feedback creates one revision of the published build, then hands o
     await claimTechnicalDesignJob(client, revisionId, revisedRun);
     await settleImplementation(client, design.id, userId);
     await publish(revisionId, revisedRun, "c".repeat(40));
+    const second = await feedback("Make it lighter");
+    assert.equal(second.state, "created");
+    const secondRun = { runId: run.runId + "2", runAttempt: 1 };
+    assert.equal((await claimTechnicalDesignJob(client, second.job_id!, secondRun)).job?.revision, 2);
+    await settleImplementation(client, design.id, userId);
+    await publish(second.job_id!, secondRun, "d".repeat(40));
     assert.equal((await feedback("Another change")).state, "manual_review");
     const { data: handoff } = await client.from("technical_design_jobs").select("*")
-      .eq("design_analysis_id", job.design_analysis_id).eq("revision", 2).single();
+      .eq("design_analysis_id", job.design_analysis_id).eq("revision", 3).single();
     assert.equal(handoff?.status, "failed");
     assert.equal(handoff?.feedback, "Another change");
   } finally {
