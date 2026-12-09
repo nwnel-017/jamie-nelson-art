@@ -115,6 +115,9 @@ export function validateClaim(result, jobId) {
     !SHA.test(result.job.repository_sha) ||
     result.job.prompt_version !== PROMPT_VERSION ||
     !MODEL.test(result.job.model) ||
+    (result.job.revision > 0
+      ? typeof result.job.feedback !== "string" || !result.job.feedback.trim() || result.job.feedback.length > 4000
+      : result.job.feedback != null) ||
     !result.designRequest ||
     typeof result.designRequest !== "object" ||
     Array.isArray(result.designRequest)

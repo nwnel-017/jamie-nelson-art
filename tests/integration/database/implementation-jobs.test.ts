@@ -762,3 +762,79 @@ for (const outcome of ["ready", "failure"] as const) {
     }
   });
 }
+
+test("preview feedback creates two revisions of the published build, then hands off", async () => {
+  const client = localClient();
+  const userId = `preview-feedback-${randomUUID()}`;
+  const design = await createDesignRequest(client, userId);
+  const branchTip = "b".repeat(40);
+  const run = { runId: String(Date.now()) + "8", runAttempt: 1 };
+  const feedback = (message: string) =>
+    client
+      .rpc("submit_preview_feedback", {
+        p_design_id: design.id,
+        p_repository_sha: branchTip,
+        p_feedback: message,
+      })
+      .then(({ data, error }) => {
+        assert.ifError(error);
+        return data as { state: string; job_id?: string };
+      });
+  const publish = async (jobId: string, workflow: typeof run, head: string) => {
+    const { data, error } = await client.rpc("record_technical_design_publication", {
+      p_job_id: jobId,
+      p_run_id: workflow.runId,
+      p_run_attempt: 1,
+      p_pr_number: 17,
+      p_head_sha: head,
+    });
+    assert.ifError(error);
+    assert.equal(data, true);
+    await finishTechnicalDesignJob(client, jobId, workflow);
+  };
+  try {
+    const ready = await createReadyDraft(client, design.id, userId);
+    const { job } = await reserveTechnicalDesignJob(client, {
+      requestId: design.id,
+      userId,
+      repositorySha: "a".repeat(40),
+      model: claudeModel,
+      promptVersion: "image-implementation-v1",
+    });
+    await claimTechnicalDesignJob(client, job.id, run);
+    await settleImplementation(client, design.id, userId);
+    assert.equal((await feedback("Adjust the blue")).state, "unavailable");
+    await publish(job.id, run, "a".repeat(40));
+
+    const submissions = await Promise.all([
+      feedback("Adjust the blue"),
+      feedback("Adjust the blue"),
+    ]);
+    assert.deepEqual(submissions.map(({ state }) => state).sort(), ["created", "received"]);
+    const revisionId = submissions.find(({ state }) => state === "created")!.job_id!;
+    const { data: revision } = await client.from("technical_design_jobs").select("*").eq("id", revisionId).single();
+    assert.equal(revision?.revision, 1);
+    assert.equal(revision?.feedback, "Adjust the blue");
+    assert.equal(revision?.repository_sha, branchTip);
+    assert.equal((await getTechnicalDesignJobForDraft(client, ready.draft!.id))?.id, job.id);
+    assert.equal((await feedback("Adjust it again")).state, "received");
+
+    const revisedRun = { runId: run.runId + "1", runAttempt: 1 };
+    await claimTechnicalDesignJob(client, revisionId, revisedRun);
+    await settleImplementation(client, design.id, userId);
+    await publish(revisionId, revisedRun, "c".repeat(40));
+    const second = await feedback("Make it lighter");
+    assert.equal(second.state, "created");
+    const secondRun = { runId: run.runId + "2", runAttempt: 1 };
+    assert.equal((await claimTechnicalDesignJob(client, second.job_id!, secondRun)).job?.revision, 2);
+    await settleImplementation(client, design.id, userId);
+    await publish(second.job_id!, secondRun, "d".repeat(40));
+    assert.equal((await feedback("Another change")).state, "manual_review");
+    const { data: handoff } = await client.from("technical_design_jobs").select("*")
+      .eq("design_analysis_id", job.design_analysis_id).eq("revision", 3).single();
+    assert.equal(handoff?.status, "failed");
+    assert.equal(handoff?.feedback, "Another change");
+  } finally {
+    await client.from("design_requests").delete().eq("id", design.id);
+  }
+});

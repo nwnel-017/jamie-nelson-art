@@ -136,3 +136,12 @@ test("the implementation model receives no production database credentials or wo
     assert.equal(checkout.with["persist-credentials"], false);
   }
 });
+
+test("a revision claim requires feedback", async (t) => {
+  const env = await environment(t);
+  const revision = { ...input, job: { ...input.job, revision: 1, feedback: "Adjust the blue" } };
+  await claimJob(env, transport(revision).request);
+  assert.match(await readFile(env.GITHUB_OUTPUT, "utf8"), /^claimed=true$/m);
+  for (const feedback of [undefined, null, " "])
+    assert.throws(() => validateClaim({ ...revision, job: { ...revision.job, feedback } }, id));
+});
