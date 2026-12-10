@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HandoffError } from "../http/errors";
 
-export const PLANNING_WORKFLOW = "implement-design.yml";
+export const IMPLEMENTATION_WORKFLOW = "implement-design.yml";
 export const TECHNICAL_PROMPT_VERSION = "image-implementation-v1";
 
 export interface PlanningConnection {
@@ -162,7 +162,7 @@ export async function requirePlanningPullRequest(
   }
 }
 
-export async function dispatchPlanningWorkflow(
+export async function dispatchImplementationWorkflow(
   config: PlanningConnection,
   jobId: string,
   designId: string,
@@ -171,7 +171,7 @@ export async function dispatchPlanningWorkflow(
   let response: Response;
   try {
     response = await request(
-      `https://api.github.com/repos/${config.repository}/actions/workflows/${PLANNING_WORKFLOW}/dispatches`,
+      `https://api.github.com/repos/${config.repository}/actions/workflows/${IMPLEMENTATION_WORKFLOW}/dispatches`,
       {
         method: "POST",
         headers: githubHeaders(config),
@@ -197,7 +197,7 @@ export async function dispatchPlanningWorkflow(
   if (response.status >= 400 && response.status < 500) {
     throw new HandoffError(
       502,
-      "GitHub rejected the technical planning workflow dispatch.",
+      "GitHub rejected the implementation workflow dispatch.",
       "DISPATCH_FAILED",
     );
   }

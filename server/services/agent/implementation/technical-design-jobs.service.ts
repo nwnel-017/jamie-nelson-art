@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "#types/supabase/database";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
-  dispatchPlanningWorkflow,
+  dispatchImplementationWorkflow,
   requirePlanningPullRequest,
   type PlanningConfig,
   type PlanningConnection,
@@ -120,7 +120,7 @@ export async function dispatchTechnicalJob(
 ) {
   let runId: string;
   try {
-    ({ runId } = await dispatchPlanningWorkflow(config, jobId, designId));
+    ({ runId } = await dispatchImplementationWorkflow(config, jobId, designId));
   } catch (error) {
     // A network error may mean GitHub accepted the workflow. Keep dispatching
     // and let its worker claim the same job; never automatically dispatch again.
