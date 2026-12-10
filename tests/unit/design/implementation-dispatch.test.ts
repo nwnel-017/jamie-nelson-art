@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { HandoffError } from "../../../server/utils/agent/http/errors";
 import {
-  dispatchPlanningWorkflow,
+  dispatchImplementationWorkflow,
   resolvePlanningCommit,
   type PlanningConfig,
 } from "../../../server/utils/agent/github/workflow";
@@ -60,7 +60,7 @@ test("GitHub resolves a pinned commit and dispatches only the configured workflo
     return json({ workflow_run_id: 456 });
   };
   assert.deepEqual(
-    await dispatchPlanningWorkflow(config, "job-id", "design-id", dispatch),
+    await dispatchImplementationWorkflow(config, "job-id", "design-id", dispatch),
     {
       runId: "456",
     },
@@ -83,7 +83,7 @@ test("uncertain GitHub dispatches never automatically retry and explicit rejecti
   ]) {
     let calls = 0;
     await assert.rejects(
-      dispatchPlanningWorkflow(config, "job-id", "design-id", async () => {
+      dispatchImplementationWorkflow(config, "job-id", "design-id", async () => {
         calls++;
         return response;
       }),
@@ -92,13 +92,13 @@ test("uncertain GitHub dispatches never automatically retry and explicit rejecti
     assert.equal(calls, 1);
   }
   await assert.rejects(
-    dispatchPlanningWorkflow(config, "job-id", "design-id", async () => {
+    dispatchImplementationWorkflow(config, "job-id", "design-id", async () => {
       throw new Error("secret transport details");
     }),
     code("DISPATCH_UNCONFIRMED"),
   );
   await assert.rejects(
-    dispatchPlanningWorkflow(config, "job-id", "design-id", async () =>
+    dispatchImplementationWorkflow(config, "job-id", "design-id", async () =>
       json({}, 403),
     ),
     code("DISPATCH_FAILED"),

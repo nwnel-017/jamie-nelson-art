@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
 import { HandoffError } from "@server/utils/agent/http/errors";
 import {
-  PLANNING_WORKFLOW,
+  IMPLEMENTATION_WORKFLOW,
   type PlanningConnection,
 } from "@server/utils/agent/github/workflow";
 
@@ -45,7 +45,7 @@ export async function verifyGitHubWorkerToken(
       identity.repository_id !== config.repositoryId ||
       identity.ref !== ref ||
       identity.workflow_ref !==
-        `${config.repository}/.github/workflows/${PLANNING_WORKFLOW}@${ref}`
+        `${config.repository}/.github/workflows/${IMPLEMENTATION_WORKFLOW}@${ref}`
     )
       throw new Error();
     return { runId: identity.run_id, runAttempt: Number(identity.run_attempt) };
