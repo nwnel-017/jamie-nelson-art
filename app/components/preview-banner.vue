@@ -25,7 +25,7 @@ const message = ref("");
 
 async function refreshDiscardStatus() {
   try {
-    const status = await $fetch<unknown>("/api/agent/preview-discard");
+    const status = await $fetch("/api/agent/preview-discard");
     if (discardStatus.value === "discarded") return;
 
     discardStatus.value = "unavailable";
