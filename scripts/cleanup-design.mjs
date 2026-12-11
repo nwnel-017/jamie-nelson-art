@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +27,26 @@ function requireSuccess(response) {
   return response;
 }
 
-export async function cleanupDesign(env = process.env, fetchResponse = fetch) {
+const runGit = promisify(execFile);
+
+async function deleteBranch(repository, ref, expectedHead) {
+  await runGit(
+    "git",
+    [
+      "push",
+      `--force-with-lease=${ref}:${expectedHead}`,
+      `https://github.com/${repository}.git`,
+      `:${ref}`,
+    ],
+    { timeout: 15000 },
+  );
+}
+
+export async function cleanupDesign(
+  env = process.env,
+  fetchResponse = fetch,
+  removeBranch = deleteBranch,
+) {
   const {
     DESIGN_ID: designId,
     GITHUB_REPOSITORY: repository,
@@ -60,16 +81,36 @@ export async function cleanupDesign(env = process.env, fetchResponse = fetch) {
         signal: AbortSignal.timeout(15000),
       });
     const first = await attempt().catch(() => undefined);
+    const retryAfter = first?.headers.get("retry-after");
+    const rateLimited =
+      first?.status === 403 &&
+      (retryAfter != null ||
+        first.headers.get("x-ratelimit-remaining") === "0" ||
+        /secondary rate limit/i.test(
+          await first
+            .clone()
+            .text()
+            .catch(() => ""),
+        ));
     const transient =
       !first ||
       first.status === 408 ||
       first.status === 429 ||
       first.status >= 500 ||
-      (first.status === 403 &&
-        first.headers.get("x-ratelimit-remaining") === "0");
+      rateLimited;
     if (!transient) return first;
+
+    const reset = first?.headers.get("x-ratelimit-reset");
+    const wait =
+      retryAfter != null
+        ? Number(retryAfter) * 1000
+        : rateLimited && reset != null
+          ? Number(reset) * 1000 - Date.now()
+          : rateLimited
+            ? 60000
+            : 1000;
     await first?.body?.cancel();
-    await delay(1000);
+    await delay(Math.min(60000, Math.max(1000, wait || 1000)));
     return attempt();
   }
 
@@ -135,15 +176,28 @@ export async function cleanupDesign(env = process.env, fetchResponse = fetch) {
 
   await step("Remove generated branch", async () => {
     const ref = `heads/${branch}`;
-    const current = await github(`git/ref/${ref}`);
-    if (current.status === 404) return;
-    const data = await requireSuccess(current).json();
-    if (data.ref !== `refs/${ref}` || data.object?.sha !== publication.head) {
-      throw new Error("The generated branch has advanced since discard.");
+    const verifiedBranchExists = async () => {
+      const current = await github(`git/ref/${ref}`);
+      if (current.status === 404) return false;
+      const data = await requireSuccess(current).json();
+      if (data.ref !== `refs/${ref}` || data.object?.sha !== publication.head) {
+        throw new Error("The generated branch has advanced since discard.");
+      }
+      return true;
+    };
+    if (!(await verifiedBranchExists())) return;
+    try {
+      await removeBranch(repository, `refs/${ref}`, publication.head);
+    } catch {
+      if (!(await verifiedBranchExists())) return;
+      await delay(1000);
+      try {
+        await removeBranch(repository, `refs/${ref}`, publication.head);
+      } catch {
+        if (await verifiedBranchExists())
+          throw new Error("Could not remove the generated branch.");
+      }
     }
-    const removed = await github(`git/refs/${ref}`, "DELETE");
-    if (!removed.ok && (await github(`git/ref/${ref}`)).status !== 404)
-      requireSuccess(removed);
   });
 
   await step("Remove preview deployments", async () => {
@@ -170,7 +224,8 @@ export async function cleanupDesign(env = process.env, fetchResponse = fetch) {
           deployment.projectId !== projectId ||
           ref !== branch ||
           deployment.deleted ||
-          (deployment.target !== null && deployment.target !== "preview") ||
+          (deployment.target != null &&
+            !["staging", "preview"].includes(deployment.target)) ||
           deployment.customEnvironment ||
           (source?.type && source.type !== "github") ||
           (repo != null && String(repo) !== repositoryId)

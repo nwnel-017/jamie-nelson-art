@@ -7,11 +7,34 @@ const isDesignPreview = useRuntimeConfig().public.isDesignPreview;
 const dialog = ref<HTMLDialogElement | null>(null);
 const feedback = ref("");
 const action = ref<"feedback" | "discard">("feedback");
-const discarded = ref(false);
+type DiscardStatus =
+  "available" | "stale" | "busy" | "unavailable" | "discarded";
+const discardStatus = ref<DiscardStatus | "sign_in">("unavailable");
+const latestPreviewUrl = ref<string>();
 const sending = ref(false);
 const error = ref("");
 const needsSignIn = ref(false);
 const message = ref("");
+
+async function refreshDiscardStatus() {
+  try {
+    const status = await $fetch("/api/agent/preview-discard");
+    if (discardStatus.value === "discarded") return;
+    discardStatus.value = status.state;
+    latestPreviewUrl.value =
+      "latestUrl" in status ? status.latestUrl : undefined;
+  } catch (failure) {
+    if (discardStatus.value === "discarded") return;
+    discardStatus.value =
+      (failure as { statusCode?: number }).statusCode === 401
+        ? "sign_in"
+        : "unavailable";
+  }
+}
+
+onMounted(() => {
+  if (isDesignPreview) void refreshDiscardStatus();
+});
 
 function openDialog(nextAction: typeof action.value) {
   action.value = nextAction;
@@ -31,7 +54,7 @@ async function submit() {
   try {
     if (discarding) {
       await $fetch("/api/agent/preview-discard", { method: "POST", body: {} });
-      discarded.value = true;
+      discardStatus.value = "discarded";
       message.value = "Design discarded. This preview will be removed shortly.";
     } else {
       const { state } = await $fetch("/api/agent/preview-feedback", {
@@ -43,6 +66,7 @@ async function submit() {
           ? "Feedback received. Developer review is needed."
           : "Feedback received. We’ll email you when your changes are ready.";
       feedback.value = "";
+      void refreshDiscardStatus();
     }
     dialog.value?.close();
   } catch (failure) {
@@ -51,11 +75,12 @@ async function submit() {
       data?: { statusMessage?: string; data?: { code?: string } };
     };
     if (response.data?.data?.code === "DISCARD_NEEDS_REVIEW") {
-      discarded.value = true;
+      discardStatus.value = "discarded";
       message.value = "Design discarded. The developer will finish cleanup.";
       dialog.value?.close();
       return;
     }
+    if (discarding && response.statusCode === 409) void refreshDiscardStatus();
     needsSignIn.value = response.statusCode === 401;
     error.value = needsSignIn.value
       ? "Sign in with your artist account, then try again."
@@ -72,18 +97,45 @@ async function submit() {
 <template>
   <aside class="preview-banner" aria-label="Design preview">
     <strong>Preview Mode</strong>
-    <div v-if="!discarded" class="preview-actions">
+    <div v-if="discardStatus !== 'discarded'" class="preview-actions">
       <button type="button" @click="approveDesign">approve design</button>
       <template v-if="isDesignPreview">
         <button v-if="!message" type="button" @click="openDialog('feedback')">
           Request changes
         </button>
-        <button type="button" @click="openDialog('discard')">
+        <button
+          v-if="discardStatus === 'available'"
+          type="button"
+          @click="openDialog('discard')"
+        >
           Discard Design
         </button>
+        <NuxtLink
+          v-else-if="discardStatus === 'sign_in'"
+          to="/admin/login"
+          target="_blank"
+          rel="noopener"
+        >
+          Sign in to manage this design
+        </NuxtLink>
       </template>
     </div>
     <p v-if="message" role="status" class="feedback-status">{{ message }}</p>
+    <p v-else-if="discardStatus === 'stale'" class="feedback-status">
+      <NuxtLink v-if="latestPreviewUrl" :to="latestPreviewUrl" external
+        >Open the latest preview</NuxtLink
+      >
+      <template v-else
+        >Open the latest preview from your email to discard this
+        design.</template
+      >
+    </p>
+    <p v-else-if="discardStatus === 'busy'" class="feedback-status">
+      A revision is in progress. You can discard the design when it finishes.
+    </p>
+    <p v-else-if="discardStatus === 'discarded'" class="feedback-status">
+      Design discarded.
+    </p>
     <dialog
       v-if="isDesignPreview"
       ref="dialog"

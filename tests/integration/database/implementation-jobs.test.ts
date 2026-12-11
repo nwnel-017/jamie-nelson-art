@@ -870,6 +870,9 @@ test("discard and feedback cannot both start work for the same design", async ()
     assert.ifError(publication.error);
     assert.equal(publication.data, true);
 
+    const activePreview = await client.rpc("get_design_publication", { p_design_id: design.id }).single();
+    assert.ifError(activePreview.error);
+    assert.equal(activePreview.data?.revision_active, true);
     const whileRunning = await discard();
     assert.ifError(whileRunning.error);
     assert.equal(whileRunning.data, "busy");

@@ -449,7 +449,7 @@ export type Database = {
       claim_technical_design_job: { Args: { p_job_id: string; p_run_id: string; p_run_attempt: number }; Returns: Json }
       get_design_publication: {
         Args: { p_design_id: string }
-        Returns: { pr_number: number; head: string; design_image: string; discarded_at: string | null }[]
+        Returns: { pr_number: number; head: string; design_image: string; discarded_at: string | null; revision_active: boolean }[]
       }
       begin_design_discard: { Args: { p_design_id: string; p_head: string; p_artist_id: string }; Returns: string }
       submit_preview_feedback: { Args: { p_design_id: string; p_repository_sha: string; p_feedback: string }; Returns: Json }

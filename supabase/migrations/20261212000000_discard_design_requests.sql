@@ -5,9 +5,14 @@ alter table public.design_requests
   add constraint design_requests_discard_pair check ((discarded_at is null) = (discarded_by is null));
 
 create function public.get_design_publication(p_design_id uuid)
-returns table (pr_number bigint, head text, design_image text, discarded_at timestamptz)
+returns table (pr_number bigint, head text, design_image text, discarded_at timestamptz, revision_active boolean)
 language sql stable set search_path = '' as $$
-  select job.published_pr_number, job.published_head_sha, request.design_image, request.discarded_at
+  select job.published_pr_number, job.published_head_sha, request.design_image, request.discarded_at,
+    exists (
+      select 1 from public.technical_design_jobs active
+        where active.design_request_id = request.id and active.status in ('dispatching', 'queued', 'running')
+          and coalesce(active.started_at, active.created_at) >= now() - interval '120 minutes'
+    )
     from public.design_requests request
     join public.technical_design_jobs job on job.design_request_id = request.id
     where request.id = p_design_id and job.published_pr_number is not null

@@ -72,6 +72,8 @@ From the latest preview, the artist can request changes or discard the design. D
 
 The **Clean up discarded design** GitHub Actions workflow uses repository variables `SUPABASE_URL`, `VERCEL_PROJECT_ID`, and `VERCEL_TEAM_ID` (when the project belongs to a team), plus repository secrets `SUPABASE_SERVICE_ROLE_KEY` and `VERCEL_TOKEN`. Use the same Supabase project as the design request backend and a Vercel token authorized to delete previews in the portfolio project.
 
+Set `NUXT_PLANNING_WORKFLOW_REF` to the default branch in the preview environment so the cleanup runs from trusted code.
+
 To recover from a failed run, use **Re-run failed jobs**. If cleanup never queued, run **Clean up discarded design** from the default branch with the recorded design request ID.
 
 ## Local Development

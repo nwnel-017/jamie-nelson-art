@@ -17,10 +17,16 @@ const env = {
   SUPABASE_SERVICE_ROLE_KEY: "supabase-test",
 };
 
-function fixture({ merged = false, discarded = true, prHead = head } = {}) {
+function fixture({
+  merged = false,
+  discarded = true,
+  prHead = head,
+  concurrentPush = false,
+  limitCloseOnce = false,
+} = {}) {
   const effects = [];
   let closed = merged;
-  let branchExists = true;
+  let branchHead = head;
   let clarificationExists = true;
   let exportExists = true;
   const deployments = new Set(["dpl_old", "dpl_latest"]);
@@ -45,6 +51,16 @@ function fixture({ merged = false, discarded = true, prHead = head } = {}) {
     }
     if (url.pathname === "/repos/owner/repo/pulls/17") {
       if (method === "PATCH") {
+        if (limitCloseOnce) {
+          limitCloseOnce = false;
+          return Response.json(
+            { message: "Secondary rate limit" },
+            {
+              status: 403,
+              headers: { "retry-after": "0", "x-ratelimit-remaining": "42" },
+            },
+          );
+        }
         closed = true;
         effects.push("close PR");
       }
@@ -60,17 +76,12 @@ function fixture({ merged = false, discarded = true, prHead = head } = {}) {
       });
     }
     if (url.pathname === `/repos/owner/repo/git/ref/heads/${branch}`) {
-      return branchExists
-        ? Response.json({ ref: `refs/heads/${branch}`, object: { sha: head } })
+      return branchHead
+        ? Response.json({
+            ref: `refs/heads/${branch}`,
+            object: { sha: branchHead },
+          })
         : new Response(null, { status: 404 });
-    }
-    if (
-      url.pathname === `/repos/owner/repo/git/refs/heads/${branch}` &&
-      method === "DELETE"
-    ) {
-      branchExists = false;
-      effects.push("delete branch");
-      return new Response(null, { status: 204 });
     }
     if (url.pathname === "/v7/deployments") {
       expect(url.searchParams.get("projectId")).toBe(env.VERCEL_PROJECT_ID);
@@ -83,9 +94,12 @@ function fixture({ merged = false, discarded = true, prHead = head } = {}) {
         target: null,
         gitSource: { type: "github", ref: branch, repoId: 123 },
       };
+      const matching = older
+        ? { ...preview, target: "staging" }
+        : { ...preview, target: undefined };
       return Response.json({
         deployments: [
-          ...(deployments.has(id) ? [{ ...preview, uid: id }] : []),
+          ...(deployments.has(id) ? [{ ...matching, uid: id }] : []),
           { ...preview, id: "dpl_prod", target: "production" },
           { ...preview, id: "dpl_other_project", projectId: "prj_other" },
           {
@@ -127,12 +141,20 @@ function fixture({ merged = false, discarded = true, prHead = head } = {}) {
     }
     throw new Error(`Unexpected request ${method} ${url.pathname}`);
   });
-  return { fetch, effects, tempFailures };
+  const removeBranch = vi.fn(async (repository, ref, expectedHead) => {
+    expect(repository).toBe(env.GITHUB_REPOSITORY);
+    expect(ref).toBe(`refs/heads/${branch}`);
+    if (concurrentPush) branchHead = "c".repeat(40);
+    if (expectedHead !== branchHead) throw new Error("Stale branch lease");
+    branchHead = undefined;
+    effects.push("delete branch");
+  });
+  return { fetch, effects, tempFailures, removeBranch };
 }
 
 test("a recorded discard closes its PR before removing only its generated artifacts", async () => {
-  const { fetch, effects } = fixture();
-  await cleanupDesign(env, fetch);
+  const { fetch, effects, removeBranch } = fixture();
+  await cleanupDesign(env, fetch, removeBranch);
   expect(effects).toEqual([
     "close PR",
     "delete branch",
@@ -146,23 +168,25 @@ test("a recorded discard closes its PR before removing only its generated artifa
 test.each([{ merged: true }, { discarded: false }, { prHead: "c".repeat(40) }])(
   "cannot delete anything without a recorded discard and a closed unmerged PR (%j)",
   async (input) => {
-    const { fetch, effects } = fixture(input);
-    await expect(cleanupDesign(env, fetch)).rejects.toThrow();
+    const { fetch, effects, removeBranch } = fixture(input);
+    await expect(cleanupDesign(env, fetch, removeBranch)).rejects.toThrow();
     expect(effects).toEqual([]);
   },
 );
 
 test("retries a temporary failure once and can safely rerun after partial cleanup", async () => {
-  const { fetch, effects, tempFailures } = fixture();
+  const { fetch, effects, tempFailures, removeBranch } = fixture({
+    limitCloseOnce: true,
+  });
   tempFailures.set("DELETE /v13/deployments/dpl_old", 2);
-  await expect(cleanupDesign(env, fetch)).rejects.toThrow(
+  await expect(cleanupDesign(env, fetch, removeBranch)).rejects.toThrow(
     /preview deployments/i,
   );
   expect(tempFailures.get("DELETE /v13/deployments/dpl_old")).toBe(0);
   expect(effects).toEqual(["close PR", "delete branch", "delete dpl_latest"]);
 
   tempFailures.set("DELETE /storage/v1/object/website_designs", 1);
-  await cleanupDesign(env, fetch);
+  await cleanupDesign(env, fetch, removeBranch);
   expect(effects).toEqual([
     "close PR",
     "delete branch",
@@ -171,4 +195,12 @@ test("retries a temporary failure once and can safely rerun after partial cleanu
     "remove website_designs",
     "remove design_images",
   ]);
+});
+
+test("does not delete an advanced branch or proceed with cleanup when the deletion lease fails", async () => {
+  const { fetch, effects, removeBranch } = fixture({ concurrentPush: true });
+  await expect(cleanupDesign(env, fetch, removeBranch)).rejects.toThrow(
+    /branch has advanced/i,
+  );
+  expect(effects).toEqual(["close PR"]);
 });

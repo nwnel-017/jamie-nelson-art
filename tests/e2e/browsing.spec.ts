@@ -89,6 +89,7 @@ test("the artist can keep browsing a preview after feedback goes to developer re
 test("the artist can cancel or confirm discarding the preview", async ({ page }) => {
   let requests = 0;
   await page.route("**/api/agent/preview-discard", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { state: "available" } });
     requests++;
     return route.fulfill({ json: { state: "queued" } });
   });
@@ -109,4 +110,14 @@ test("the artist can cancel or confirm discarding the preview", async ({ page })
   await expect(page.getByRole("status")).toContainText("Design discarded. This preview will be removed shortly.");
   await expect(open).toBeHidden();
   expect(requests).toBe(1);
+});
+
+test("an older preview directs the artist to the current preview", async ({ page }) => {
+  const latestUrl = "https://portfolio-git-design.vercel.app";
+  await page.route("**/api/agent/preview-discard", (route) =>
+    route.fulfill({ json: { state: "stale", latestUrl } }),
+  );
+  await page.goto("/artworks/gallery");
+  await expect(page.getByRole("link", { name: "Open the latest preview" })).toHaveAttribute("href", latestUrl);
+  await expect(page.getByRole("button", { name: "Discard Design" })).toHaveCount(0);
 });
