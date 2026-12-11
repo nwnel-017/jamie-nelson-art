@@ -162,6 +162,19 @@ export async function requirePlanningPullRequest(
   }
 }
 
+export async function dispatchDesignCleanup(config: PlanningConnection, designId: string) {
+  const response = await fetch(
+    `https://api.github.com/repos/${config.repository}/actions/workflows/cleanup-design.yml/dispatches`,
+    {
+      method: "POST",
+      headers: githubHeaders(config),
+      redirect: "error",
+      body: JSON.stringify({ ref: config.workflowRef, inputs: { design_id: designId } }),
+    },
+  );
+  if (response.status !== 200) throw new Error("Design cleanup dispatch was not confirmed.");
+}
+
 export async function dispatchImplementationWorkflow(
   config: PlanningConnection,
   jobId: string,

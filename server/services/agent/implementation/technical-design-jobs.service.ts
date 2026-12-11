@@ -71,6 +71,8 @@ export async function reserveTechnicalDesignJob(
   const result = data as { state: string; job?: TechnicalDesignJob };
   if (result?.state === "not_found")
     throw new HandoffError(404, "Design request not found.");
+  if (result?.state === "discarded")
+    throw new HandoffError(409, "This design was discarded.");
   if (result?.state === "not_ready")
     throw new HandoffError(
       409,

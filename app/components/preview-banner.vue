@@ -6,44 +6,63 @@ function approveDesign() {
 const isDesignPreview = useRuntimeConfig().public.isDesignPreview;
 const dialog = ref<HTMLDialogElement | null>(null);
 const feedback = ref("");
+const action = ref<"feedback" | "discard">("feedback");
+const discarded = ref(false);
 const sending = ref(false);
 const error = ref("");
 const needsSignIn = ref(false);
 const message = ref("");
 
-function openFeedback() {
+function openDialog(nextAction: typeof action.value) {
+  action.value = nextAction;
   error.value = "";
   needsSignIn.value = false;
   dialog.value?.showModal();
 }
 
-async function sendFeedback() {
+async function submit() {
+  const discarding = action.value === "discard";
   const text = feedback.value.trim();
-  if (!text || sending.value) return;
+  if (sending.value || (!discarding && !text)) return;
+
   error.value = "";
   needsSignIn.value = false;
   sending.value = true;
   try {
-    const { state } = await $fetch("/api/agent/preview-feedback", {
-      method: "POST",
-      body: { feedback: text },
-    });
-    message.value =
-      state === "manual_review"
-        ? "Feedback received. Developer review is needed."
-        : "Feedback received. We’ll email you when your changes are ready.";
-    feedback.value = "";
+    if (discarding) {
+      await $fetch("/api/agent/preview-discard", { method: "POST", body: {} });
+      discarded.value = true;
+      message.value = "Design discarded. This preview will be removed shortly.";
+    } else {
+      const { state } = await $fetch("/api/agent/preview-feedback", {
+        method: "POST",
+        body: { feedback: text },
+      });
+      message.value =
+        state === "manual_review"
+          ? "Feedback received. Developer review is needed."
+          : "Feedback received. We’ll email you when your changes are ready.";
+      feedback.value = "";
+    }
     dialog.value?.close();
   } catch (failure) {
     const response = failure as {
       statusCode?: number;
-      data?: { statusMessage?: string };
+      data?: { statusMessage?: string; data?: { code?: string } };
     };
+    if (response.data?.data?.code === "DISCARD_NEEDS_REVIEW") {
+      discarded.value = true;
+      message.value = "Design discarded. The developer will finish cleanup.";
+      dialog.value?.close();
+      return;
+    }
     needsSignIn.value = response.statusCode === 401;
     error.value = needsSignIn.value
       ? "Sign in with your artist account, then try again."
       : (response.data?.statusMessage ??
-        "Could not send feedback. Please retry.");
+        (discarding
+          ? "Could not discard this design. Please try again."
+          : "Could not send feedback. Please retry."));
   } finally {
     sending.value = false;
   }
@@ -53,11 +72,16 @@ async function sendFeedback() {
 <template>
   <aside class="preview-banner" aria-label="Design preview">
     <strong>Preview Mode</strong>
-    <div class="preview-actions">
+    <div v-if="!discarded" class="preview-actions">
       <button type="button" @click="approveDesign">approve design</button>
-      <button v-if="isDesignPreview && !message" type="button" @click="openFeedback">
-        This doesn’t look right
-      </button>
+      <template v-if="isDesignPreview">
+        <button v-if="!message" type="button" @click="openDialog('feedback')">
+          Request changes
+        </button>
+        <button type="button" @click="openDialog('discard')">
+          Discard Design
+        </button>
+      </template>
     </div>
     <p v-if="message" role="status" class="feedback-status">{{ message }}</p>
     <dialog
@@ -67,19 +91,29 @@ async function sendFeedback() {
       aria-labelledby="feedback-title"
       @cancel="sending && $event.preventDefault()"
     >
-      <form class="feedback-form" @submit.prevent="sendFeedback">
-        <h2 id="feedback-title">This doesn’t look right</h2>
-        <label for="preview-feedback"
-          >What looks wrong or needs to change?</label
-        >
-        <textarea
-          id="preview-feedback"
-          v-model="feedback"
-          rows="5"
-          maxlength="4000"
-          required
-          :disabled="sending"
-        />
+      <form class="feedback-form" @submit.prevent="submit">
+        <h2 id="feedback-title">
+          {{
+            action === "discard" ? "Discard this design?" : "Request changes"
+          }}
+        </h2>
+        <p v-if="action === 'discard'">
+          This preview will be removed. Your live website and original Canva
+          design will stay the same.
+        </p>
+        <template v-else>
+          <label for="preview-feedback"
+            >What looks wrong or needs to change?</label
+          >
+          <textarea
+            id="preview-feedback"
+            v-model="feedback"
+            rows="5"
+            maxlength="4000"
+            required
+            :disabled="sending"
+          />
+        </template>
         <p v-if="error" role="alert">{{ error }}</p>
         <NuxtLink
           v-if="needsSignIn"
@@ -92,7 +126,10 @@ async function sendFeedback() {
           <button type="button" :disabled="sending" @click="dialog?.close()">
             Cancel
           </button>
-          <button type="submit" :disabled="sending || !feedback.trim()">
+          <button v-if="action === 'discard'" type="submit" :disabled="sending">
+            {{ sending ? "Discarding…" : "Discard Design" }}
+          </button>
+          <button v-else type="submit" :disabled="sending || !feedback.trim()">
             {{ sending ? "Sending…" : "Send feedback" }}
           </button>
         </div>

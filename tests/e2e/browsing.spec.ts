@@ -50,7 +50,7 @@ test("the artist can dismiss feedback and retry without losing their text", asyn
       : route.fulfill({ json: { state: "received" } });
   });
   await page.goto("/artworks/gallery");
-  const open = page.getByRole("button", { name: "This doesn’t look right" });
+  const open = page.getByRole("button", { name: "Request changes" });
   const dialog = page.getByRole("dialog");
   const feedback = dialog.getByRole("textbox");
   const send = dialog.getByRole("button", { name: "Send feedback" });
@@ -77,11 +77,36 @@ test("the artist can keep browsing a preview after feedback goes to developer re
   await page.route("**/api/agent/preview-feedback", (route) =>
     route.fulfill({ json: { state: "manual_review" } }));
   await page.goto("/artworks/gallery");
-  await page.getByRole("button", { name: "This doesn’t look right" }).click();
+  await page.getByRole("button", { name: "Request changes" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("Move the gallery to a new page.");
   await dialog.getByRole("button", { name: "Send feedback" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Feedback received. Developer review is needed.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible();
+});
+
+test("the artist can cancel or confirm discarding the preview", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/agent/preview-discard", (route) => {
+    requests++;
+    return route.fulfill({ json: { state: "queued" } });
+  });
+  await page.goto("/artworks/gallery");
+  const open = page.getByRole("button", { name: "Discard Design", exact: true });
+  const dialog = page.getByRole("dialog");
+
+  await expect(page.getByRole("button", { name: "Request changes" })).toBeVisible();
+  await open.click();
+  await expect(dialog.getByRole("heading", { name: "Discard this design?" })).toBeVisible();
+  await expect(dialog).toContainText("This preview will be removed. Your live website and original Canva design will stay the same.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(requests).toBe(0);
+
+  await open.click();
+  await dialog.getByRole("button", { name: "Discard Design", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Design discarded. This preview will be removed shortly.");
+  await expect(open).toBeHidden();
+  expect(requests).toBe(1);
 });

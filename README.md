@@ -66,6 +66,14 @@ At a high level, the design has three parts:
 - **Review the plan:** The backend analyzes the design, asks clarifying questions, and prepares a plan for the artist to approve.
 - **Prepare the website update:** After approval, an AI agent works in an isolated environment to make the changes and open a pull request for review before anything is merged into the website.
 
+### Discard a design preview
+
+From the latest preview, the artist can request changes or discard the design. Discarding closes its unmerged pull request and removes its generated branch, Vercel previews, and uploaded images. The original Canva design stays available.
+
+The **Clean up discarded design** GitHub Actions workflow uses repository variables `SUPABASE_URL`, `VERCEL_PROJECT_ID`, and `VERCEL_TEAM_ID` (when the project belongs to a team), plus repository secrets `SUPABASE_SERVICE_ROLE_KEY` and `VERCEL_TOKEN`. Use the same Supabase project as the design request backend and a Vercel token authorized to delete previews in the portfolio project.
+
+To recover from a failed run, use **Re-run failed jobs**. If cleanup never queued, run **Clean up discarded design** from the default branch with the recorded design request ID.
+
 ## Local Development
 
 Install dependencies:

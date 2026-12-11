@@ -1,8 +1,7 @@
-import { setHeader } from "h3";
 import { z } from "zod";
 import { serverSupabaseServiceRole } from "#supabase/server";
 import type { Database } from "#types/supabase/database";
-import { requireAdmin } from "@server/utils/auth/requireAdmin";
+import { requireDesignPreview } from "@server/utils/agent/http/design-preview";
 import { readAgentBody } from "@server/utils/agent/http/read-body";
 import {
   agentRequestError,
@@ -21,29 +20,13 @@ const inputSchema = z
   .strict();
 const outcomeSchema = z.discriminatedUnion("state", [
   z.object({
-    state: z.enum(["received", "manual_review", "unavailable"]),
+    state: z.enum(["received", "manual_review", "unavailable", "discarded"]),
   }),
   z.object({ state: z.literal("created"), job_id: z.uuid() }),
 ]);
 
 export default defineEventHandler(async (event) => {
-  setHeader(event, "cache-control", "no-store");
-  const runtime = useRuntimeConfig(event);
-  const design = process.env.VERCEL_GIT_COMMIT_REF?.match(
-    /^agent\/design-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
-  );
-  if (
-    !runtime.public.isVercelPreview ||
-    !runtime.public.admin ||
-    process.env.VERCEL_ENV !== "preview" ||
-    !design?.[1]
-  )
-    throw createError({
-      statusCode: 404,
-      statusMessage: "Design preview not found.",
-    });
-  const designId = design[1];
-  await requireAdmin(event);
+  const { designId, runtime } = await requireDesignPreview(event);
 
   try {
     const parsed = inputSchema.safeParse(
@@ -68,6 +51,8 @@ export default defineEventHandler(async (event) => {
     const result = outcome.data;
     if (result.state === "received" || result.state === "manual_review")
       return { state: result.state };
+    if (result.state === "discarded")
+      throw new HandoffError(409, "This design was discarded.");
     if (result.state !== "created")
       throw new HandoffError(
         409,
