@@ -7,9 +7,16 @@ const isDesignPreview = useRuntimeConfig().public.isDesignPreview;
 const dialog = ref<HTMLDialogElement | null>(null);
 const feedback = ref("");
 const action = ref<"feedback" | "discard">("feedback");
-type DiscardStatus =
-  "available" | "stale" | "busy" | "unavailable" | "discarded";
-const discardStatus = ref<DiscardStatus | "sign_in">("unavailable");
+const discardStates = [
+  "available",
+  "stale",
+  "busy",
+  "unavailable",
+  "discarded",
+] as const;
+const discardStatus = ref<(typeof discardStates)[number] | "sign_in">(
+  "unavailable",
+);
 const latestPreviewUrl = ref<string>();
 const sending = ref(false);
 const error = ref("");
@@ -18,11 +25,24 @@ const message = ref("");
 
 async function refreshDiscardStatus() {
   try {
-    const status = await $fetch("/api/agent/preview-discard");
+    const status = await $fetch<unknown>("/api/agent/preview-discard");
     if (discardStatus.value === "discarded") return;
-    discardStatus.value = status.state;
-    latestPreviewUrl.value =
-      "latestUrl" in status ? status.latestUrl : undefined;
+
+    discardStatus.value = "unavailable";
+    latestPreviewUrl.value = undefined;
+    if (!status || typeof status !== "object" || !("state" in status)) return;
+
+    const state = discardStates.find((value) => value === status.state);
+    if (!state) return;
+    discardStatus.value = state;
+    if (
+      state === "stale" &&
+      "latestUrl" in status &&
+      typeof status.latestUrl === "string" &&
+      /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(status.latestUrl)
+    ) {
+      latestPreviewUrl.value = status.latestUrl;
+    }
   } catch (failure) {
     if (discardStatus.value === "discarded") return;
     discardStatus.value =
@@ -55,7 +75,7 @@ async function submit() {
     if (discarding) {
       await $fetch("/api/agent/preview-discard", { method: "POST", body: {} });
       discardStatus.value = "discarded";
-      message.value = "Design discarded. This preview will be removed shortly.";
+      message.value = "Design discarded.";
     } else {
       const { state } = await $fetch("/api/agent/preview-feedback", {
         method: "POST",
@@ -150,8 +170,8 @@ async function submit() {
           }}
         </h2>
         <p v-if="action === 'discard'">
-          This preview will be removed. Your live website and original Canva
-          design will stay the same.
+          Work on this design will stop. You can still open the original design
+          in Canva.
         </p>
         <template v-else>
           <label for="preview-feedback"
