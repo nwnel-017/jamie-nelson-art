@@ -12,113 +12,129 @@ const env = {
   SUPABASE_SERVICE_ROLE_KEY: "supabase-test",
 };
 
-function fixture({
-  merged = false,
-  discarded = true,
-  prHead = head,
-  concurrentPush = false,
-  limitCloseOnce = false,
-  branchFailures = 0,
-} = {}) {
-  const effects = [];
-  let closed = merged;
-  let branchHead = head;
-  const fetch = vi.fn(async (input, init) => {
+const publication = {
+  pr_number: 17,
+  head,
+  discarded_at: "2026-12-11T00:00:00Z",
+};
+
+const openPr = {
+  state: "open",
+  merged: false,
+  head: { ref: branch, sha: head, repo: { full_name: env.GITHUB_REPOSITORY } },
+  base: { repo: { full_name: env.GITHUB_REPOSITORY } },
+};
+const closedPr = { ...openPr, state: "closed" };
+const ref = `refs/heads/${branch}`;
+
+function fixture() {
+  const loadPublication = vi.fn(() => Response.json([publication]));
+  const loadPr = vi.fn(() => Response.json(openPr));
+  const closePr = vi.fn(() => {
+    loadPr.mockImplementation(() => Response.json(closedPr));
+    return Response.json(closedPr);
+  });
+  const loadBranch = vi.fn(() => Response.json({ ref, object: { sha: head } }));
+  const removeBranch = vi.fn(async () => {
+    loadBranch.mockImplementation(() => new Response(null, { status: 404 }));
+  });
+
+  async function fetch(input, init) {
     const url = new URL(input);
-    const method = init?.method ?? "GET";
-    if (url.pathname === "/rest/v1/rpc/get_design_publication") {
-      expect(url.origin).toBe(env.SUPABASE_URL);
-      expect(method).toBe("POST");
-      expect(init.headers.apikey).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
-      expect(JSON.parse(init.body)).toEqual({ p_design_id: designId });
-      return Response.json([
-        {
-          pr_number: 17,
-          head,
-          discarded_at: discarded ? "2026-12-11T00:00:00Z" : null,
-        },
-      ]);
+    const request = `${init.method ?? "GET"} ${url.origin}${url.pathname}`;
+    switch (request) {
+      case `POST ${env.SUPABASE_URL}/rest/v1/rpc/get_design_publication`:
+        expect(init.headers.apikey).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+        expect(JSON.parse(init.body)).toEqual({ p_design_id: designId });
+        return loadPublication();
+      case "GET https://api.github.com/repos/owner/repo/pulls/17":
+        return loadPr();
+      case "PATCH https://api.github.com/repos/owner/repo/pulls/17":
+        expect(JSON.parse(init.body)).toEqual({ state: "closed" });
+        return closePr();
+      case `GET https://api.github.com/repos/owner/repo/git/ref/heads/${branch}`:
+        return loadBranch();
+      default:
+        throw new Error(`Unexpected request ${request}`);
     }
-    if (url.pathname === "/repos/owner/repo/pulls/17") {
-      if (method === "PATCH") {
-        if (limitCloseOnce) {
-          limitCloseOnce = false;
-          return Response.json(
-            { message: "Secondary rate limit" },
-            {
-              status: 403,
-              headers: { "retry-after": "0", "x-ratelimit-remaining": "42" },
-            },
-          );
-        }
-        closed = true;
-        effects.push("close PR");
-      }
-      return Response.json({
-        state: closed ? "closed" : "open",
-        merged,
-        head: {
-          ref: branch,
-          sha: prHead,
-          repo: { full_name: env.GITHUB_REPOSITORY },
-        },
-        base: { repo: { full_name: env.GITHUB_REPOSITORY } },
-      });
-    }
-    if (url.pathname === `/repos/owner/repo/git/ref/heads/${branch}`) {
-      return branchHead
-        ? Response.json({
-            ref: `refs/heads/${branch}`,
-            object: { sha: branchHead },
-          })
-        : new Response(null, { status: 404 });
-    }
-    throw new Error(`Unexpected request ${method} ${url.pathname}`);
-  });
-  const removeBranch = vi.fn(async (repository, ref, expectedHead) => {
-    expect(repository).toBe(env.GITHUB_REPOSITORY);
-    expect(ref).toBe(`refs/heads/${branch}`);
-    if (concurrentPush) branchHead = "c".repeat(40);
-    if (expectedHead !== branchHead) throw new Error("Stale branch lease");
-    if (branchFailures > 0) {
-      branchFailures--;
-      throw new Error("Branch removal unavailable");
-    }
-    branchHead = undefined;
-    effects.push("delete branch");
-  });
-  return { fetch, effects, removeBranch };
+  }
+
+  return {
+    run: () => cleanupDesign(env, fetch, removeBranch),
+    loadPublication,
+    loadPr,
+    closePr,
+    loadBranch,
+    removeBranch,
+  };
 }
 
 test("a recorded discard closes its PR before deleting its branch and can be rerun", async () => {
-  const { fetch, effects, removeBranch } = fixture({ limitCloseOnce: true });
-  await cleanupDesign(env, fetch, removeBranch);
-  await cleanupDesign(env, fetch, removeBranch);
-  expect(effects).toEqual(["close PR", "delete branch"]);
+  const { run, closePr, removeBranch } = fixture();
+  closePr.mockReturnValueOnce(
+    new Response(null, {
+      status: 403,
+      headers: { "retry-after": "0", "x-ratelimit-remaining": "42" },
+    }),
+  );
+
+  await run();
+  await run();
+
+  expect(closePr).toHaveBeenCalledTimes(2);
+  expect(removeBranch).toHaveBeenCalledExactlyOnceWith(
+    env.GITHUB_REPOSITORY,
+    ref,
+    head,
+  );
+  const secondCloseAttempt = closePr.mock.invocationCallOrder[1];
+  const firstDeletionAttempt = removeBranch.mock.invocationCallOrder[0];
+  expect(secondCloseAttempt).toBeLessThan(firstDeletionAttempt);
 });
 
-test.each([{ merged: true }, { discarded: false }, { prHead: "c".repeat(40) }])(
-  "cannot delete anything without a recorded discard and a closed unmerged PR (%j)",
-  async (input) => {
-    const { fetch, effects, removeBranch } = fixture(input);
-    await expect(cleanupDesign(env, fetch, removeBranch)).rejects.toThrow();
-    expect(effects).toEqual([]);
-  },
-);
+test.each([
+  ["a merged PR", { ...closedPr, merged: true }],
+  [
+    "a different PR head",
+    { ...openPr, head: { ...openPr.head, sha: "c".repeat(40) } },
+  ],
+])("leaves %s and its branch alone", async (_reason, pr) => {
+  const { run, loadPr, closePr, removeBranch } = fixture();
+  loadPr.mockReturnValueOnce(Response.json(pr));
+
+  await expect(run()).rejects.toThrow(/merged or does not match/i);
+  expect(closePr).not.toHaveBeenCalled();
+  expect(removeBranch).not.toHaveBeenCalled();
+});
+
+test("leaves the PR and branch alone when the design was not discarded", async () => {
+  const { run, loadPublication, closePr, removeBranch } = fixture();
+  loadPublication.mockReturnValueOnce(
+    Response.json([{ ...publication, discarded_at: null }]),
+  );
+
+  await expect(run()).rejects.toThrow(/a recorded discard/i);
+  expect(closePr).not.toHaveBeenCalled();
+  expect(removeBranch).not.toHaveBeenCalled();
+});
 
 test("one branch deletion retry can fail and a rerun resumes from the closed PR", async () => {
-  const { fetch, effects, removeBranch } = fixture({ branchFailures: 2 });
-  await expect(cleanupDesign(env, fetch, removeBranch)).rejects.toThrow(
-    /could not remove the generated branch/i,
-  );
-  expect(effects).toEqual(["close PR"]);
+  const { run, closePr, removeBranch } = fixture();
+  const unavailable = new Error("Branch removal unavailable");
+  removeBranch
+    .mockRejectedValueOnce(unavailable)
+    .mockRejectedValueOnce(unavailable);
+
+  await expect(run()).rejects.toThrow(/could not remove the generated branch/i);
   expect(removeBranch).toHaveBeenCalledTimes(2);
-  await cleanupDesign(env, fetch, removeBranch);
-  expect(effects).toEqual(["close PR", "delete branch"]);
+  await run();
+  expect(closePr).toHaveBeenCalledTimes(1);
+  expect(removeBranch).toHaveBeenCalledTimes(3);
 });
 
 test("missing settings stop cleanup before any provider calls", async () => {
-  const { fetch, removeBranch } = fixture();
+  const fetch = vi.fn();
+  const removeBranch = vi.fn();
   await expect(
     cleanupDesign(
       { ...env, SUPABASE_URL: "", GH_TOKEN: undefined },
@@ -130,10 +146,19 @@ test("missing settings stop cleanup before any provider calls", async () => {
   expect(removeBranch).not.toHaveBeenCalled();
 });
 
-test("does not delete an advanced branch or proceed with cleanup when the deletion lease fails", async () => {
-  const { fetch, effects, removeBranch } = fixture({ concurrentPush: true });
-  await expect(cleanupDesign(env, fetch, removeBranch)).rejects.toThrow(
-    /branch has advanced/i,
+test("a concurrent push prevents branch deletion and retry", async () => {
+  const { run, loadBranch, removeBranch } = fixture();
+  loadBranch
+    .mockReturnValueOnce(Response.json({ ref, object: { sha: head } }))
+    .mockReturnValueOnce(
+      Response.json({ ref, object: { sha: "c".repeat(40) } }),
+    );
+  removeBranch.mockRejectedValueOnce(new Error("Stale branch lease"));
+
+  await expect(run()).rejects.toThrow(/branch has advanced/i);
+  expect(removeBranch).toHaveBeenCalledExactlyOnceWith(
+    env.GITHUB_REPOSITORY,
+    ref,
+    head,
   );
-  expect(effects).toEqual(["close PR"]);
 });

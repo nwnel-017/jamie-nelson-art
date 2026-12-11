@@ -29,8 +29,10 @@ const config = {
   planningBackendUrl: "https://backend.example",
 };
 
-const github = vi.fn();
-const database = vi.fn();
+const loadPublication = vi.fn();
+const recordDiscard = vi.fn();
+const loadPr = vi.fn();
+const dispatchCleanup = vi.fn();
 const publication = {
   pr_number: 17,
   head,
@@ -49,7 +51,12 @@ const pullRequest = {
 
 beforeEach(() => {
   vi.stubGlobal("useRuntimeConfig", () => config);
-  vi.stubGlobal("fetch", github);
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    if (url.endsWith("/pulls/17")) return loadPr();
+    if (url.endsWith("/cleanup-design.yml/dispatches"))
+      return dispatchCleanup(init);
+    throw new Error(`Unexpected GitHub request ${url}`);
+  });
   vi.stubEnv("VERCEL_ENV", "preview");
   vi.stubEnv("VERCEL_GIT_COMMIT_REF", branch);
   vi.stubEnv("VERCEL_GIT_COMMIT_SHA", head);
@@ -59,18 +66,22 @@ beforeEach(() => {
   } as never);
   vi.mocked(serverSupabaseServiceRole).mockReturnValue(
     createClient("http://localhost:54321", "test-key", {
-      global: { fetch: database },
+      global: {
+        fetch: async (url, init) => {
+          if (String(url).endsWith("/get_design_publication"))
+            return loadPublication();
+          if (String(url).endsWith("/begin_design_discard"))
+            return recordDiscard(init);
+          throw new Error(`Unexpected Supabase request ${url}`);
+        },
+      },
     }),
   );
-  database.mockImplementation(async (url: string) =>
-    Response.json(
-      url.endsWith("/get_design_publication") ? publication : "recorded",
-    ),
-  );
-  github.mockImplementation(async (url: string) =>
-    Response.json(
-      url.endsWith("/pulls/17") ? pullRequest : { workflow_run_id: 123 },
-    ),
+  loadPublication.mockImplementation(async () => Response.json(publication));
+  recordDiscard.mockImplementation(async () => Response.json("recorded"));
+  loadPr.mockImplementation(async () => Response.json(pullRequest));
+  dispatchCleanup.mockImplementation(async () =>
+    Response.json({ workflow_run_id: 123 }),
   );
 });
 
@@ -80,124 +91,125 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function request() {
+function previewEvent() {
   const req = new IncomingMessage(new Socket());
   req.headers = { "content-type": "application/json" };
   req.push("{}");
   req.push(null);
-  return handler(createEvent(req, new ServerResponse(req)));
+  return createEvent(req, new ServerResponse(req));
 }
+
+const discard = () => handler(previewEvent());
 
 test("only the artist can discard from a design preview", async () => {
   vi.mocked(serverSupabaseUser).mockResolvedValueOnce(null);
-  await expect(request()).rejects.toMatchObject({ statusCode: 401 });
+  await expect(discard()).rejects.toMatchObject({ statusCode: 401 });
   vi.mocked(serverSupabaseUser).mockResolvedValueOnce({
     email: "other@example.test",
   } as never);
-  await expect(request()).rejects.toMatchObject({ statusCode: 403 });
+  await expect(discard()).rejects.toMatchObject({ statusCode: 403 });
   vi.stubEnv("VERCEL_ENV", "production");
-  await expect(request()).rejects.toMatchObject({ statusCode: 404 });
-  expect(database).not.toHaveBeenCalled();
-  expect(github).not.toHaveBeenCalled();
+  await expect(discard()).rejects.toMatchObject({ statusCode: 404 });
+  expect(loadPublication).not.toHaveBeenCalled();
+  expect(dispatchCleanup).not.toHaveBeenCalled();
 });
 
 test("records the artist's discard before dispatching cleanup", async () => {
-  await expect(request()).resolves.toEqual({ state: "queued" });
-  const record = database.mock.calls.findIndex(([url]) =>
-    url.endsWith("/begin_design_discard"),
-  );
-  const dispatch = github.mock.calls.findIndex(([url]) =>
-    url.endsWith("/cleanup-design.yml/dispatches"),
-  );
-  expect(record).toBeGreaterThanOrEqual(0);
-  expect(dispatch).toBeGreaterThanOrEqual(0);
-  expect(JSON.parse(database.mock.calls[record]![1].body)).toEqual({
+  await expect(discard()).resolves.toEqual({ state: "queued" });
+  expect(recordDiscard).toHaveBeenCalledOnce();
+  expect(dispatchCleanup).toHaveBeenCalledOnce();
+  expect(recordDiscard).toHaveBeenCalledBefore(dispatchCleanup);
+  expect(JSON.parse(recordDiscard.mock.calls[0]![0].body)).toEqual({
     p_design_id: designId,
     p_head: head,
     p_artist_id: artistId,
   });
-  expect(github.mock.invocationCallOrder[dispatch]).toBeGreaterThan(
-    database.mock.invocationCallOrder[record]!,
-  );
-  expect(JSON.parse(github.mock.calls[dispatch]![1].body)).toEqual({
+  expect(JSON.parse(dispatchCleanup.mock.calls[0]![0].body)).toEqual({
     ref: "master",
     inputs: { design_id: designId },
   });
 });
 
-test("an older preview or a merged pull request cannot start cleanup", async () => {
+test("an older preview cannot start cleanup", async () => {
   vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "a".repeat(40));
-  await expect(request()).rejects.toMatchObject({
+  await expect(discard()).rejects.toMatchObject({
     statusCode: 409,
     statusMessage: expect.stringMatching(/latest preview/),
   });
-  expect(github).not.toHaveBeenCalled();
-  vi.stubEnv("VERCEL_GIT_COMMIT_SHA", head);
-  github.mockResolvedValueOnce(
-    Response.json({ ...pullRequest, state: "closed", merged: true }),
-  );
-  await expect(request()).rejects.toMatchObject({ statusCode: 409 });
-  expect(github).toHaveBeenCalledTimes(1);
+  expect(recordDiscard).not.toHaveBeenCalled();
+  expect(dispatchCleanup).not.toHaveBeenCalled();
 });
 
-test("does not dispatch while a revision is active or after a discard was recorded", async () => {
-  database
-    .mockResolvedValueOnce(Response.json(publication))
-    .mockResolvedValueOnce(Response.json("busy"));
-  await expect(request()).rejects.toMatchObject({
+test("a merged pull request cannot start cleanup", async () => {
+  loadPr.mockResolvedValueOnce(
+    Response.json({ ...pullRequest, state: "closed", merged: true }),
+  );
+  await expect(discard()).rejects.toMatchObject({ statusCode: 409 });
+  expect(recordDiscard).not.toHaveBeenCalled();
+  expect(dispatchCleanup).not.toHaveBeenCalled();
+});
+
+test("does not dispatch if a revision starts before discard is recorded", async () => {
+  recordDiscard.mockResolvedValueOnce(Response.json("busy"));
+  await expect(discard()).rejects.toMatchObject({
     statusCode: 409,
     statusMessage: expect.stringMatching(/finish/),
   });
-  expect(github).toHaveBeenCalledTimes(1);
-  database.mockResolvedValueOnce(
+  expect(dispatchCleanup).not.toHaveBeenCalled();
+});
+
+test("does not dispatch again if discard was already recorded", async () => {
+  loadPublication.mockResolvedValueOnce(
     Response.json({ ...publication, discarded_at: "2026-12-11T00:00:00Z" }),
   );
-  await expect(request()).rejects.toMatchObject({
+  await expect(discard()).rejects.toMatchObject({
     statusCode: 409,
     data: { code: "DISCARD_NEEDS_REVIEW" },
   });
-  expect(github).toHaveBeenCalledTimes(1);
+  expect(recordDiscard).not.toHaveBeenCalled();
+  expect(dispatchCleanup).not.toHaveBeenCalled();
 });
 
 test("a failed dispatch leaves the recorded discard for the developer", async () => {
-  github
-    .mockResolvedValueOnce(Response.json(pullRequest))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  dispatchCleanup.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    await expect(request()).rejects.toMatchObject({
+    await expect(discard()).rejects.toMatchObject({
       statusCode: 503,
       data: { code: "DISCARD_NEEDS_REVIEW" },
     });
-    expect(database).toHaveBeenCalledTimes(2);
+    expect(recordDiscard).toHaveBeenCalledBefore(dispatchCleanup);
   } finally {
     log.mockRestore();
   }
 });
 
 test("a revision that is publishing blocks discard before checking the GitHub head", async () => {
-  database.mockResolvedValueOnce(
+  loadPublication.mockResolvedValueOnce(
     Response.json({ ...publication, revision_active: true }),
   );
-  await expect(request()).rejects.toMatchObject({
+  await expect(discard()).rejects.toMatchObject({
     statusCode: 409,
     statusMessage: expect.stringMatching(/finish/),
   });
-  expect(github).not.toHaveBeenCalled();
+  expect(loadPr).not.toHaveBeenCalled();
+  expect(dispatchCleanup).not.toHaveBeenCalled();
 });
 
-test("older previews provide the branch preview link and merged previews are ineligible", async () => {
-  const req = new IncomingMessage(new Socket());
-  const event = createEvent(req, new ServerResponse(req));
+test("older previews provide the branch preview link", async () => {
   vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "a".repeat(40));
   vi.stubEnv("VERCEL_BRANCH_URL", "portfolio-git-design.vercel.app");
-  await expect(getStatus(event)).resolves.toEqual({
+  await expect(getStatus(previewEvent())).resolves.toEqual({
     state: "stale",
     latestUrl: "https://portfolio-git-design.vercel.app",
   });
-  vi.stubEnv("VERCEL_GIT_COMMIT_SHA", head);
-  github.mockResolvedValueOnce(
+});
+
+test("merged previews are ineligible", async () => {
+  loadPr.mockResolvedValueOnce(
     Response.json({ ...pullRequest, state: "closed", merged: true }),
   );
-  await expect(getStatus(event)).resolves.toEqual({ state: "unavailable" });
+  await expect(getStatus(previewEvent())).resolves.toEqual({
+    state: "unavailable",
+  });
 });

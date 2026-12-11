@@ -87,10 +87,10 @@ test("the artist can keep browsing a preview after feedback goes to developer re
 });
 
 test("the artist can cancel or confirm discarding the preview", async ({ page }) => {
-  let requests = 0;
+  let discardPosts = 0;
   await page.route("**/api/agent/preview-discard", (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: { state: "available" } });
-    requests++;
+    if (route.request().method() === "POST") discardPosts++;
     return route.fulfill({ json: { state: "queued" } });
   });
   await page.goto("/artworks/gallery");
@@ -103,13 +103,13 @@ test("the artist can cancel or confirm discarding the preview", async ({ page })
   await expect(dialog).toContainText("Work on this design will stop. You can still open the original design in Canva.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
-  expect(requests).toBe(0);
+  expect(discardPosts).toBe(0);
 
   await open.click();
   await dialog.getByRole("button", { name: "Discard Design", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Design discarded.");
   await expect(open).toBeHidden();
-  expect(requests).toBe(1);
+  expect(discardPosts).toBe(1);
 });
 
 test("an older preview directs the artist to the current preview", async ({ page }) => {
