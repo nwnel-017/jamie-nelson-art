@@ -50,7 +50,7 @@ test("the artist can dismiss feedback and retry without losing their text", asyn
       : route.fulfill({ json: { state: "received" } });
   });
   await page.goto("/artworks/gallery");
-  const open = page.getByRole("button", { name: "This doesn’t look right" });
+  const open = page.getByRole("button", { name: "Request changes" });
   const dialog = page.getByRole("dialog");
   const feedback = dialog.getByRole("textbox");
   const send = dialog.getByRole("button", { name: "Send feedback" });
@@ -77,11 +77,58 @@ test("the artist can keep browsing a preview after feedback goes to developer re
   await page.route("**/api/agent/preview-feedback", (route) =>
     route.fulfill({ json: { state: "manual_review" } }));
   await page.goto("/artworks/gallery");
-  await page.getByRole("button", { name: "This doesn’t look right" }).click();
+  await page.getByRole("button", { name: "Request changes" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("Move the gallery to a new page.");
   await dialog.getByRole("button", { name: "Send feedback" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Feedback received. Developer review is needed.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible();
+});
+
+test("the artist can cancel or confirm discarding the preview", async ({ page }) => {
+  let discardPosts = 0;
+  await page.route("**/api/agent/preview-discard", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { state: "available" } });
+    if (route.request().method() === "POST") discardPosts++;
+    return route.fulfill({ json: { state: "queued" } });
+  });
+  await page.goto("/artworks/gallery");
+  const open = page.getByRole("button", { name: "Discard Design", exact: true });
+  const dialog = page.getByRole("dialog");
+
+  await expect(page.getByRole("button", { name: "Request changes" })).toBeVisible();
+  await open.click();
+  await expect(dialog.getByRole("heading", { name: "Discard this design?" })).toBeVisible();
+  await expect(dialog).toContainText("Work on this design will stop. You can still open the original design in Canva.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(discardPosts).toBe(0);
+
+  await open.click();
+  await dialog.getByRole("button", { name: "Discard Design", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Design discarded.");
+  await expect(open).toBeHidden();
+  expect(discardPosts).toBe(1);
+});
+
+test("an older preview directs the artist to the current preview", async ({ page }) => {
+  const latestUrl = "https://portfolio-git-design.vercel.app";
+  await page.route("**/api/agent/preview-discard", (route) =>
+    route.fulfill({ json: { state: "stale", latestUrl } }),
+  );
+  await page.goto("/artworks/gallery");
+  await expect(page.getByRole("link", { name: "Open the latest preview" })).toHaveAttribute("href", latestUrl);
+  await expect(page.getByRole("button", { name: "Discard Design" })).toHaveCount(0);
+});
+
+test("a malformed discard status keeps discard unavailable", async ({ page }) => {
+  await page.route("**/api/agent/preview-discard", (route) =>
+    route.fulfill({ json: { latestUrl: "https://portfolio-git-design.vercel.app" } }),
+  );
+  const statusResponse = page.waitForResponse("**/api/agent/preview-discard");
+  await page.goto("/artworks/gallery");
+  await statusResponse;
+  await expect(page.getByRole("button", { name: "Request changes" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Discard Design" })).toHaveCount(0);
 });

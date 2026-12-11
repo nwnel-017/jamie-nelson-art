@@ -842,3 +842,72 @@ test("preview feedback creates two revisions of the published build, then hands 
     await client.from("design_requests").delete().eq("id", design.id);
   }
 });
+
+test("discard and feedback cannot both start work for the same design", async () => {
+  const client = localClient();
+  const userId = `discard-${randomUUID()}`;
+  const artistId = randomUUID();
+  const design = await createDesignRequest(client, userId);
+  const head = "b".repeat(40);
+  const discard = () => client.rpc("begin_design_discard", {
+    p_design_id: design.id, p_head: head, p_artist_id: artistId,
+  });
+  const feedback = () => client.rpc("submit_preview_feedback", {
+    p_design_id: design.id, p_repository_sha: head, p_feedback: "Make the gallery darker.",
+  });
+
+  try {
+    await createReadyDraft(client, design.id, userId);
+    const { job } = await reserveTechnicalDesignJob(client, {
+      requestId: design.id, userId, repositorySha: "a".repeat(40),
+      model: claudeModel, promptVersion: "image-implementation-v1",
+    });
+    const run = { runId: `${Date.now()}81`, runAttempt: 1 };
+    await claimTechnicalDesignJob(client, job.id, run);
+    const publication = await client.rpc("record_technical_design_publication", {
+      p_job_id: job.id, p_run_id: run.runId, p_run_attempt: run.runAttempt, p_pr_number: 17, p_head_sha: head,
+    });
+    assert.ifError(publication.error);
+    assert.equal(publication.data, true);
+
+    const activePreview = await client.rpc("get_design_publication", { p_design_id: design.id }).single();
+    assert.ifError(activePreview.error);
+    assert.equal(activePreview.data?.revision_active, true);
+    const whileRunning = await discard();
+    assert.ifError(whileRunning.error);
+    assert.equal(whileRunning.data, "busy");
+    await settleImplementation(client, design.id, userId);
+    await finishTechnicalDesignJob(client, job.id, run);
+
+    const [discardResult, feedbackResult] = await Promise.all([discard(), feedback()]);
+    assert.ifError(discardResult.error);
+    assert.ifError(feedbackResult.error);
+    const revision = feedbackResult.data as { state: string; job_id?: string };
+    if (revision.state === "created" && revision.job_id) {
+      assert.equal(discardResult.data, "busy");
+      const revisionRun = { runId: `${Date.now()}82`, runAttempt: 1 };
+      await claimTechnicalDesignJob(client, revision.job_id, revisionRun);
+      await failTechnicalDesignJob(client, revision.job_id, revisionRun);
+      const afterRevision = await discard();
+      assert.ifError(afterRevision.error);
+      assert.equal(afterRevision.data, "recorded");
+    } else {
+      assert.equal(discardResult.data, "recorded");
+      assert.deepEqual(revision, { state: "discarded" });
+    }
+
+    const afterDiscard = await feedback();
+    assert.ifError(afterDiscard.error);
+    assert.deepEqual(afterDiscard.data, { state: "discarded" });
+    const repeated = await discard();
+    assert.ifError(repeated.error);
+    assert.equal(repeated.data, "discarded");
+    const audit = await client.from("design_requests")
+      .select("discarded_at, discarded_by").eq("id", design.id).single();
+    assert.ifError(audit.error);
+    assert.equal(audit.data?.discarded_by, artistId);
+    assert.ok(audit.data?.discarded_at);
+  } finally {
+    await client.from("design_requests").delete().eq("id", design.id);
+  }
+});
